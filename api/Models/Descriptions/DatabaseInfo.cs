@@ -1,10 +1,11 @@
 ﻿using Dapper.Contrib.Extensions;
 using GranitDB.API.Models.Descriptions.Base;
+using GranitDb.Interfaces;
 
 namespace GranitDB.API.Models.Descriptions;
 
 [Table("Databases")]
-public class DatabaseInfo : InfoBase
+public class DatabaseInfo : InfoBase, IDatabaseInfo
 {
     public string Name { get; set; }
 
