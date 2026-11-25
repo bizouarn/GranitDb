@@ -13,3 +13,5 @@ api/granitdb-data/
 
 # Documentation externe (export Dataedo, ne pas commiter)
 work-doc/dataedo/
+
+.claude/
