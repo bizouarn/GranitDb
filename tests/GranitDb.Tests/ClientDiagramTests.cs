@@ -601,19 +601,22 @@ public class ClientDiagramPageTests : IAsyncLifetime
     }
 
     [BunitFact]
-    public void Zoom_buttons_scale_the_drawing_within_limits()
+    public void Zoom_buttons_on_the_drawing_scale_it_within_limits()
     {
         var page = Open();
-        var width = DiagramGestures.Scale(page);
+        DiagramGestures.Measure(page);
+        void Press(string title) => page.Find($".wf-controls button[title=\"{title}\"]").Click();
+        // Le dessin suit le clic de façon asynchrone : on attend son effet. Le premier « Ajuster » donne l'échelle de départ.
+        Press("Ajuster à l'écran");
+        var fitted = 0d;
+        page.WaitForAssertion(() => Assert.True((fitted = DiagramGestures.Scale(page)) > 0.1));
 
-        page.Find("button[title='Zoom avant']").Click();
-        var zoomed = DiagramGestures.Scale(page);
-        for (var i = 0; i < 40; i++) page.Find("button[title='Zoom arrière']").Click();
-        var minimum = DiagramGestures.Scale(page);
-
-        Assert.True(zoomed > width);
-        Assert.Equal(width * 0.3, minimum, 3);
-        Assert.Contains("30 %", page.Markup);
+        Press("Zoom avant");
+        page.WaitForAssertion(() => Assert.True(DiagramGestures.Scale(page) > fitted));
+        for (var i = 0; i < 40; i++) Press("Zoom arrière");
+        page.WaitForAssertion(() => Assert.Equal(0.1, DiagramGestures.Scale(page), 3));
+        Press("Ajuster à l'écran");
+        page.WaitForAssertion(() => Assert.Equal(fitted, DiagramGestures.Scale(page), 3));
     }
 
     [BunitFact]

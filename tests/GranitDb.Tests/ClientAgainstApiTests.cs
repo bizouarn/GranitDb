@@ -131,8 +131,8 @@ public sealed class ClientAgainstApiTests : IDisposable
         var replacement = _env.NewFile($"{Guid.NewGuid():N}.db");
         TestCatalog.Execute(replacement, "CREATE TABLE a (id INTEGER PRIMARY KEY, name TEXT); CREATE TABLE c (id INTEGER PRIMARY KEY);");
         var bytes = await File.ReadAllBytesAsync(replacement);
-        Assert.True((await _client.PreviewReplaceSqliteAsync(db, bytes, "new.db")).HasChanges);
-        Assert.Equal(1, (await _client.ReplaceSqliteAsync(db, bytes, "new.db")).Sync.TablesAdded);
+        Assert.True((await _client.PreviewReplaceSqliteAsync(db, new MemoryStream(bytes), "new.db")).HasChanges);
+        Assert.Equal(1, (await _client.ReplaceSqliteAsync(db, new MemoryStream(bytes), "new.db")).Sync.TablesAdded);
 
         Assert.Contains("Demo", await _client.ExportAsync(db, "markdown"));
         Assert.StartsWith("UEs", await _client.ExportXlsxBase64Async(db)); // « PK » : début d'un zip

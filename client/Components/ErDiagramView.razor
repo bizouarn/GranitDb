@@ -10,7 +10,7 @@
    minimap), les relations des liens dont le tracé vient d'ErDiagram. La sélection reste celle de la page (Wpflow ne sélectionne rien). *@
 <div class="er-canvas" @ref="_host">
     <FlowView @ref="_flow" Class="er-flow" Nodes="_nodes" NodesChanged="n => _nodes = n" Edges="_edges"
-              Viewport="_viewport" ViewportChanged="ViewportChangedAsync" MinZoom="MinZoom" MaxZoom="MaxZoom" FitViewOnInit="false"
+              MinZoom="MinZoom" MaxZoom="MaxZoom" FitViewOnInit="false"
               NodeTemplate="_nodeTemplate" EdgeTypes="_edgeTypes" EdgeTemplates="_edgeTemplates" EdgeHitWidth="0"
               NodeExtent="Bounds" NodeDragThreshold="4" AutoPanOnNodeDrag="false" OnlyRenderVisibleElements="@(_nodes.Count > VirtualizeAbove)"
               ElementsSelectable="false" NodesConnectable="false" EdgesReconnectable="false" DeleteKeyEnabled="false" HistoryEnabled="false"
@@ -19,7 +19,14 @@
               OnNodeDragStart="DragStarted" OnNodeDrag="DraggingAsync" OnNodeDragStop="DragStoppedAsync"
               OnPaneClick="_ => OnClearSelection.InvokeAsync()" OnInit="FitIfPendingAsync">
         <FlowMiniMap NodeColor="MiniMapColor" Width="170" Height="120" Zoomable="true" />
-        <FlowControls ShowZoom="false" ShowInteractive="false" />
+        @* Les boutons de Wpflow ont des libellés anglais : les mêmes, en français. *@
+        <FlowControls ShowZoom="false" ShowFitView="false" ShowInteractive="false">
+            <ExtraContent>
+                <button type="button" title="Zoom avant" aria-label="Zoom avant" @onclick="() => _flow!.ZoomIn()">+</button>
+                <button type="button" title="Zoom arrière" aria-label="Zoom arrière" @onclick="() => _flow!.ZoomOut()">−</button>
+                <button type="button" title="Ajuster à l'écran" aria-label="Ajuster à l'écran" @onclick="FitAsync">⤢</button>
+            </ExtraContent>
+        </FlowControls>
     </FlowView>
 </div>
 
@@ -47,7 +54,6 @@
     private readonly Dictionary<string, RenderFragment<EdgeRenderContext>> _edgeTemplates;
     private readonly RenderFragment<FlowNode> _nodeTemplate;
 
-    private Viewport _viewport = Viewport.Identity;
     private int? _viewKey;
     private bool _fitPending;
     private string? _signature;
@@ -73,13 +79,7 @@
 
     [Parameter, EditorRequired] public ErDiagram Diagram { get; set; } = null!;
 
-    /// <summary>Échelle d'affichage (1 = taille réelle).</summary>
-    [Parameter] public double Zoom { get; set; } = 1;
-
-    /// <summary>La molette ou le cadrage ont changé l'échelle.</summary>
-    [Parameter] public EventCallback<double> ZoomChanged { get; set; }
-
-    /// <summary>Change quand un autre dessin est ouvert : la vue revient à l'origine et cadre le tout.</summary>
+    /// <summary>Change quand un autre dessin est ouvert : la vue le cadre en entier.</summary>
     [Parameter] public int ViewKey { get; set; }
 
     [Parameter] public string? SelectedTableId { get; set; }
@@ -124,14 +124,7 @@
         if (_viewKey != ViewKey)
         {
             _viewKey = ViewKey;
-            _viewport = new Viewport(0, 0, Zoom);
             _fitPending = true;
-        }
-        else if (Math.Abs(_viewport.Zoom - Zoom) > 0.0001)
-        {
-            // Boutons de zoom de la page : le centre du dessin visible reste en place.
-            var (width, height) = _flow?.Size ?? (0, 0);
-            _viewport = ViewportMath.ZoomAt(_viewport, new XYPosition(width / 2, height / 2), Zoom, MinZoom, MaxZoom);
         }
 
         var signature = Signature();
@@ -145,19 +138,15 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender) => await FitIfPendingAsync();
 
-    /// <summary>Cadre le dessin dès que sa place à l'écran est connue (sans jamais l'agrandir au-delà de sa taille réelle).</summary>
+    /// <summary>Le dessin entier, sans jamais l'agrandir au-delà de sa taille réelle.</summary>
+    private Task FitAsync() => _flow!.FitView(new FitViewOptions(0.05, MinZoom, 1));
+
+    /// <summary>Cadre le dessin dès que sa place à l'écran est connue.</summary>
     private async Task FitIfPendingAsync()
     {
         if (!_fitPending || _flow == null || _flow.Size.Width <= 0 || _nodes.Count == 0) return;
         _fitPending = false;
-        await _flow.FitView(new FitViewOptions(0.05, MinZoom, 1));
-    }
-
-    private async Task ViewportChangedAsync(Viewport viewport)
-    {
-        var zoomed = Math.Abs(viewport.Zoom - _viewport.Zoom) > 0.0001;
-        _viewport = viewport;
-        if (zoomed && Math.Abs(viewport.Zoom - Zoom) > 0.0001) await ZoomChanged.InvokeAsync(viewport.Zoom);
+        await FitAsync();
     }
 
     /// <summary>Ce qui, hors changement de diagramme, demande de redessiner : la sélection et les places (réorganisation en place).</summary>

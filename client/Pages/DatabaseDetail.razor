@@ -163,7 +163,7 @@
         @if (_preview != null)
         {
             <MudPaper Class="pa-3 mb-3" id="sync-preview">
-                <MudText Typo="Typo.h6">@(!HasPendingFile ? "Aperçu de la synchronisation" : $"Aperçu du remplacement par {_pendingName}")</MudText>
+                <MudText Typo="Typo.h6">@(_pending == null ? "Aperçu de la synchronisation" : $"Aperçu du remplacement par {_pending.Name}")</MudText>
                 @if (!_preview.HasChanges)
                 {
                     <MudText Class="mt-1">Le catalogue est déjà à jour : la source n'a pas changé.</MudText>
@@ -200,7 +200,7 @@
                         </tbody>
                     </MudSimpleTable>
                     <MudStack Row="true" Spacing="2" Class="mt-2">
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ApplySyncAsync" Disabled="_syncing">@(!HasPendingFile ? "Appliquer la synchronisation" : "Remplacer le fichier et synchroniser")</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ApplySyncAsync" Disabled="_syncing">@(_pending == null ? "Appliquer la synchronisation" : "Remplacer le fichier et synchroniser")</MudButton>
                         <MudButton Variant="Variant.Text" OnClick="ClosePreview" Disabled="_syncing">Annuler</MudButton>
                     </MudStack>
                 }
@@ -1078,48 +1078,23 @@
     private void ClosePreview()
     {
         _preview = null;
-        _pendingFile = null;
-        _pendingLarge = false;
+        _pending = null;
     }
 
     private InputFile? _replaceInput;
-    /// <summary>Le fichier en attente est resté dans le navigateur (trop gros pour la mémoire de l'application).</summary>
-    private bool _pendingLarge;
-    private bool HasPendingFile => _pendingFile != null || _pendingLarge;
-    private byte[]? _pendingFile;
-    private string _pendingName = "";
+    /// <summary>Le fichier montré par l'aperçu, relu à l'application.</summary>
+    private IBrowserFile? _pending;
 
-    /// <summary>Un fichier est choisi : on montre ce qu'il changerait avant de le remplacer. Le fichier reste en mémoire jusqu'à l'application.</summary>
+    /// <summary>Un fichier est choisi : on montre ce qu'il changerait avant de le remplacer.</summary>
     private async Task PreviewReplaceAsync(InputFileChangeEventArgs e)
     {
         _syncing = true;
         try
         {
             _message.Clear();
-            _pendingFile = null;
-            _pendingLarge = false;
-            if (e.File.Size > _capabilities.MaxUploadBytes())
-            {
-                ShowError(_capabilities.TooLargeMessage());
-                return;
-            }
-
-            if (e.File.Size > Client.DirectUploadThreshold)
-            {
-                _preview = await Api.UploadFromBrowserAsync<SyncPreview>(JS, _replaceInput!.Element!.Value, HttpMethod.Post,
-                    $"{ReplaceRoute}/preview");
-                _pendingLarge = true;
-                _pendingName = e.File.Name;
-                return;
-            }
-
-            await using var stream = e.File.OpenReadStream(_capabilities.MaxUploadBytes());
-            using var buffer = new MemoryStream();
-            await stream.CopyToAsync(buffer);
-            var bytes = buffer.ToArray();
-            _preview = await Api.PreviewReplaceSqliteAsync(Id, bytes, e.File.Name);
-            _pendingFile = bytes;
-            _pendingName = e.File.Name;
+            _pending = null;
+            _preview = await Api.PreviewReplaceFileAsync(Id, JS, _replaceInput!, e.File, _capabilities.MaxUploadMb);
+            _pending = e.File;
         }
         catch (Exception ex) when (ApiErrors.Describe(ex) is { } message)
         {
@@ -1127,7 +1102,7 @@
         }
         catch (IOException)
         {
-            ShowError(_capabilities.TooLargeMessage());
+            ShowError("Le fichier n'a pas pu être lu : choisissez-le de nouveau.");
         }
         finally
         {
@@ -1140,14 +1115,11 @@
         _syncing = true;
         try
         {
-            var summary = _pendingLarge
-                ? (await Api.UploadFromBrowserAsync<ImportView>(JS, _replaceInput!.Element!.Value, HttpMethod.Put, ReplaceRoute)).Sync
-                : _pendingFile == null
+            var summary = _pending == null
                 ? await Api.SyncAsync(Id)
-                : (await Api.ReplaceSqliteAsync(Id, _pendingFile, _pendingName)).Sync;
+                : (await Api.ReplaceFileAsync(Id, JS, _replaceInput!, _pending, _capabilities.MaxUploadMb)).Sync;
             _preview = null;
-            _pendingFile = null;
-            _pendingLarge = false;
+            _pending = null;
             await LoadTablesAsync();
             await LoadGovernanceAsync();
             Changed();
@@ -1162,8 +1134,6 @@
             _syncing = false;
         }
     }
-
-    private string ReplaceRoute => $"api/v1/import/sqlite/{Uri.EscapeDataString(Id)}";
 
     private void ShowError(string message) => _message.Error(message);
 
