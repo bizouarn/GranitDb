@@ -154,18 +154,8 @@
         await LoadPageAsync();
     }
 
-    private Task OnFileSelected(InputFileChangeEventArgs e)
-    {
-        if (e.File.Size > _capabilities.MaxUploadBytes())
-        {
-            _error = _capabilities.TooLargeMessage();
-            return Task.CompletedTask;
-        }
-
-        if (e.File.Size > Client.DirectUploadThreshold)
-            return ImportAsync(() => Api.UploadFromBrowserAsync<ImportView>(Js, _dropZone!.Element!.Value, HttpMethod.Post, "api/v1/import/sqlite"));
-        return ImportAsync(() => { var stream = e.File.OpenReadStream(_capabilities.MaxUploadBytes()); return Api.UploadSqliteAsync(stream, e.File.Name, null, null); });
-    }
+    private Task OnFileSelected(InputFileChangeEventArgs e) =>
+        ImportAsync(() => Api.ImportFileAsync(Js, _dropZone!, e.File, _capabilities.MaxUploadMb));
 
     private async Task ConnectServerAsync()
     {
@@ -191,7 +181,7 @@
         }
         catch (IOException)
         {
-            _error = _capabilities.TooLargeMessage();
+            _error = "Le fichier n'a pas pu être lu : choisissez-le de nouveau.";
         }
         finally
         {

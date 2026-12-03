@@ -137,12 +137,12 @@ public partial class Client(HttpClient http, SessionHandler? sessionHandler = nu
         CallAsync(() => _api.Databases.AcceptRelationSuggestionsAsync(databaseId, minScore));
 
     /// <summary>Aperçu du remplacement du fichier d'une base SQLite : rien n'est modifié.</summary>
-    public Task<SyncPreview> PreviewReplaceSqliteAsync(string id, byte[] file, string fileName) =>
-        CallAsync(() => _api.SqliteImport.PreviewReplaceAsync(id, new FileParameter(new MemoryStream(file), fileName, "application/octet-stream")));
+    public Task<SyncPreview> PreviewReplaceSqliteAsync(string id, Stream file, string fileName) =>
+        CallAsync(() => _api.SqliteImport.PreviewReplaceAsync(id, new FileParameter(file, fileName, "application/octet-stream")));
 
     /// <summary>Remplace le fichier d'une base SQLite et la resynchronise (descriptions conservées).</summary>
-    public Task<ImportView> ReplaceSqliteAsync(string id, byte[] file, string fileName) =>
-        CallAsync(() => _api.SqliteImport.ReplaceAsync(id, new FileParameter(new MemoryStream(file), fileName, "application/octet-stream"), true));
+    public Task<ImportView> ReplaceSqliteAsync(string id, Stream file, string fileName) =>
+        CallAsync(() => _api.SqliteImport.ReplaceAsync(id, new FileParameter(file, fileName, "application/octet-stream"), true));
 
     public Task<SyncSummaryView> SyncAsync(string id) => CallAsync(() => _api.Databases.SyncAsync(id));
 

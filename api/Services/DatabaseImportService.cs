@@ -58,77 +58,32 @@ public class DatabaseImportService(
             return new ImportResult(database, sync);
         }, ct);
 
-    /// <summary>Importe un fichier SQLite envoyé par l'utilisateur et crée la base documentée.</summary>
-    public async Task<ImportResult> ImportSqliteAsync(Stream content, string fileName, string? name,
-        string? description, bool keepFile, CancellationToken ct = default)
-    {
-        var (temp, type) = await SaveTempAsync(content, ct);
-        try
+    /// <summary>Importe un fichier SQLite ou H2 envoyé par l'utilisateur et crée la base documentée.</summary>
+    public Task<ImportResult> ImportSqliteAsync(Stream content, string fileName, string? name,
+        string? description, bool keepFile, CancellationToken ct = default) =>
+        WithUploadAsync(content, null, async (file, schema) =>
         {
-            var schema = await Connector(type).ReadSchemaAsync(temp, ct);
-            var id = Guid.NewGuid().ToString();
             var displayName = !string.IsNullOrWhiteSpace(name) ? name : BaseName(fileName);
             if (string.IsNullOrWhiteSpace(displayName)) displayName = schema.DatabaseName;
+            var imported = await SyncFileAsync(Guid.NewGuid().ToString(), schema, displayName, keepFile ? file : null,
+                database => database.Description = string.IsNullOrWhiteSpace(description) ? null : description, ct);
+            NotifyImported(imported);
+            return imported;
+        }, ct);
 
-            string? kept = null;
-            try
-            {
-                // Tout ou rien : une erreur ou une annulation ne laisse pas de base à moitié importée.
-                var imported = await SyncInTransactionAsync(id, schema, displayName, database =>
-                {
-                    database.Description = string.IsNullOrWhiteSpace(description) ? null : description;
-                    database.SourcePath = keepFile ? kept = Keep(temp, type) : null;
-                }, ct);
-                NotifyImported(imported);
-                return imported;
-            }
-            catch
-            {
-                if (kept != null) DeleteQuietly(kept);
-                throw;
-            }
-        }
-        finally
-        {
-            DeleteQuietly(temp);
-        }
-    }
-
-    /// <summary>Remplace le fichier d'une base SQLite déjà documentée et la resynchronise.</summary>
+    /// <summary>Remplace le fichier d'une base déjà documentée à partir d'un fichier et la resynchronise.</summary>
     public async Task<ImportResult?> ReplaceSqliteAsync(string id, Stream content, bool keepFile,
         CancellationToken ct = default)
     {
         var database = await repository.GetAsync<DatabaseInfo>(id, ct);
         if (database == null) return null;
-        EnsureFile(database);
-
-        var (temp, type) = await SaveTempAsync(content, ct);
-        try
+        return await WithUploadAsync(content, database, async (file, schema) =>
         {
-            EnsureType(database, type);
-            var schema = await Connector(type).ReadSchemaAsync(temp, ct);
-            var previous = database.SourcePath;
-            string? kept = null;
-            ImportResult result;
-            try
-            {
-                result = await SyncInTransactionAsync(id, schema, null, updated =>
-                    updated.SourcePath = keepFile ? kept = Keep(temp, type) : null, ct);
-            }
-            catch
-            {
-                if (kept != null) DeleteQuietly(kept);
-                throw;
-            }
-
-            if (previous != null && IsManagedFile(previous)) DeleteQuietly(previous);
+            var result = await SyncFileAsync(id, schema, null, keepFile ? file : null, _ => { }, ct);
+            if (database.SourcePath != null && IsManagedFile(database.SourcePath)) DeleteQuietly(database.SourcePath);
             NotifySchemaChange(result.Sync);
             return result;
-        }
-        finally
-        {
-            DeleteQuietly(temp);
-        }
+        }, ct);
     }
 
     /// <summary>Ce que ferait <see cref="ReplaceSqliteAsync" /> avec ce fichier, sans rien modifier ni conserver. <c>null</c> si la base n'existe pas.</summary>
@@ -136,17 +91,51 @@ public class DatabaseImportService(
     {
         var database = await repository.GetAsync<DatabaseInfo>(id, ct);
         if (database == null) return null;
-        EnsureFile(database);
-        var (temp, type) = await SaveTempAsync(content, ct);
+        return await WithUploadAsync(content, database, (_, schema) => SchemaDiffer.DiffAsync(repository, id, schema, ct), ct);
+    }
+
+    private record UploadedFile(string Path, string Type);
+
+    /// <summary>
+    ///     Reçoit un fichier dans une copie temporaire (toujours supprimée), lit son schéma et le passe à
+    ///     <paramref name="use" />. Pour un remplacement, le fichier doit être du type de la base <paramref name="replaced" />.
+    /// </summary>
+    private async Task<T> WithUploadAsync<T>(Stream content, DatabaseInfo? replaced,
+        Func<UploadedFile, SourceSchema, Task<T>> use, CancellationToken ct)
+    {
+        if (replaced != null) EnsureFile(replaced);
+        var file = await SaveTempAsync(content, ct);
         try
         {
-            EnsureType(database, type);
-            var schema = await Connector(type).ReadSchemaAsync(temp, ct);
-            return await SchemaDiffer.DiffAsync(repository, id, schema, ct);
+            if (replaced != null) EnsureType(replaced, file.Type);
+            return await use(file, await Connector(file.Type).ReadSchemaAsync(file.Path, ct));
         }
         finally
         {
-            DeleteQuietly(temp);
+            DeleteQuietly(file.Path);
+        }
+    }
+
+    /// <summary>
+    ///     Synchronise et enregistre le fichier conservé (<paramref name="keep" /> nul : aucun), tout ou rien : une erreur ou
+    ///     une annulation ne laisse ni base à moitié importée ni fichier.
+    /// </summary>
+    private async Task<ImportResult> SyncFileAsync(string id, SourceSchema schema, string? name, UploadedFile? keep,
+        Action<DatabaseInfo> configure, CancellationToken ct)
+    {
+        var kept = keep == null ? null : Keep(keep);
+        try
+        {
+            return await SyncInTransactionAsync(id, schema, name, database =>
+            {
+                configure(database);
+                database.SourcePath = kept;
+            }, ct);
+        }
+        catch
+        {
+            if (kept != null) DeleteQuietly(kept);
+            throw;
         }
     }
 
@@ -469,7 +458,7 @@ public class DatabaseImportService(
     }
 
     /// <summary>Copie le flux dans un fichier temporaire en contrôlant taille et en-tête ; renvoie aussi le type reconnu.</summary>
-    private async Task<(string Path, string Type)> SaveTempAsync(Stream content, CancellationToken ct)
+    private async Task<UploadedFile> SaveTempAsync(Stream content, CancellationToken ct)
     {
         Directory.CreateDirectory(Options.SourcesDirectory);
         var temp = Path.Combine(Options.SourcesDirectory, $"{Guid.NewGuid()}.tmp");
@@ -494,7 +483,7 @@ public class DatabaseImportService(
 
             var type = await TypeOfAsync(temp, ct) ?? throw new InvalidSourceException(
                 "Le fichier n'est ni une base SQLite ni une base H2 (en-tête invalide).");
-            return (temp, type);
+            return new UploadedFile(temp, type);
         }
         catch
         {
@@ -523,11 +512,11 @@ public class DatabaseImportService(
     }
 
     /// <summary>Renomme le fichier temporaire en fichier conservé (nom aléatoire) et retourne son chemin.</summary>
-    private string Keep(string temp, string type)
+    private string Keep(UploadedFile file)
     {
-        var extension = type == H2SchemaConnector.TypeName ? ".mv.db" : ".db";
+        var extension = file.Type == H2SchemaConnector.TypeName ? ".mv.db" : ".db";
         var final = Path.GetFullPath(Path.Combine(Options.SourcesDirectory, $"{Guid.NewGuid()}{extension}"));
-        File.Copy(temp, final);
+        File.Copy(file.Path, final);
         return final;
     }
 

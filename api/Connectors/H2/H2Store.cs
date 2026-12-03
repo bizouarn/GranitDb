@@ -42,12 +42,15 @@ internal sealed class H2Store : IDisposable
         {
             return store.Read(ct);
         }
-        catch (Exception e) when (e is IndexOutOfRangeException or ArgumentException or EndOfStreamException or
-                                      FormatException or OverflowException or KeyNotFoundException or InvalidDataException)
+        catch (Exception e) when (IsDamage(e))
         {
             throw Damaged(e);
         }
     }
+
+    /// <summary>Ce que lève la lecture d'octets qui n'ont pas la structure attendue.</summary>
+    private static bool IsDamage(Exception e) => e is IndexOutOfRangeException or ArgumentException or EndOfStreamException
+        or FormatException or OverflowException or KeyNotFoundException or InvalidDataException;
 
     private static InvalidSourceException Damaged(Exception? inner = null) => new(
         "Fichier H2 illisible : il est incomplet, endommagé ou d'une structure non prise en charge. Fermez l'application qui l'utilise avant de le copier.",
@@ -80,8 +83,7 @@ internal sealed class H2Store : IDisposable
             {
                 return ReadFrom(latest, chunks, ct);
             }
-            catch (Exception e) when (e is IndexOutOfRangeException or ArgumentException or EndOfStreamException or
-                                          FormatException or OverflowException or KeyNotFoundException or InvalidDataException)
+            catch (Exception e) when (IsDamage(e))
             {
                 failure = e;
             }
@@ -144,11 +146,7 @@ internal sealed class H2Store : IDisposable
         return statements.Values.ToList();
     }
 
-    private sealed class Page(byte[] data, int keyCount)
-    {
-        public readonly H2Buffer Data = new(data);
-        public readonly int KeyCount = keyCount;
-    }
+    private sealed record Page(H2Buffer Data, int KeyCount);
 
     private static ulong Position(string hex) => ulong.Parse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 
@@ -183,7 +181,7 @@ internal sealed class H2Store : IDisposable
         var content = (type & 2) != 0 ? Decompress(buffer, (type & 6) == 6) : buffer.Rest();
         // Borne la mémoire qu'un fichier forgé pourrait réclamer (pages compressées).
         if ((_bytesRead += content.Length) > MaxTotalBytes) throw new InvalidDataException("Contenu trop volumineux.");
-        leaf(new Page(content, keys));
+        leaf(new Page(new H2Buffer(content), keys));
     }
 
     private static byte[] Decompress(H2Buffer buffer, bool deflate)

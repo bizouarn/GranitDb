@@ -163,9 +163,6 @@
 
             <MudItem xs="12" md="9">
                 <MudStack Row="true" Spacing="1" AlignItems="AlignItems.Center" Class="mb-2" Wrap="Wrap.Wrap">
-                    <MudIconButton Icon="@Icons.Material.Filled.ZoomOut" Size="Size.Small" OnClick="() => Zoom(-0.1)" title="Zoom arrière" />
-                    <MudText Typo="Typo.body2">@((int)Math.Round(_zoom * 100)) %</MudText>
-                    <MudIconButton Icon="@Icons.Material.Filled.ZoomIn" Size="Size.Small" OnClick="() => Zoom(0.1)" title="Zoom avant" />
                     <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="RelayoutAsync"
                                StartIcon="@Icons.Material.Filled.AutoFixHigh">Réorganiser</MudButton>
                     @if (CurrentDomain != null)
@@ -215,7 +212,7 @@
                         </div>
                     }
                     <div class="er-focus" tabindex="-1" @onkeydown="OnDiagramKey">
-                    <ErDiagramView Diagram="_diagram" Zoom="_zoom" ZoomChanged="z => _zoom = z" ViewKey="_viewKey" SelectedTableId="@_selectedTable" SelectedColumnId="@_selectedColumn"
+                    <ErDiagramView Diagram="_diagram" ViewKey="_viewKey" SelectedTableId="@_selectedTable" SelectedColumnId="@_selectedColumn"
                                    Dependents="_dependents" Dependencies="_dependencies"
                                    OnSelectTable="SelectTableAsync" OnOpenTable="OpenTable" OnSelectColumn="SelectColumnAsync" OnClearSelection="ClearSelection"
                                    OnNodeMoved="NodeMovedAsync" OnDragLeave="DragLeave" OnDragBack="ClearDragged" OnDroppedOutside="DroppedOutsideAsync" />
@@ -321,7 +318,6 @@
     private string? _domainId;
     private readonly HashSet<string> _visible = [];
     private ErDiagram _diagram = ErDiagram.Build([]);
-    private double _zoom = 1;
     private int _viewKey; // change à chaque ouverture d'un autre dessin : le diagramme est recadré
     private bool _domainsOpen = true;
     private string _domainSearch = "";
@@ -845,12 +841,6 @@
                 if (index >= 0) { domain.Tables[index].X = node.X; domain.Tables[index].Y = node.Y; }
             }
         }, ShowError);
-    }
-
-    private void Zoom(double delta)
-    {
-        // La molette et le cadrage descendent plus bas que les boutons : ceux-ci ne doivent pas alors faire un bond.
-        _zoom = Math.Clamp(Math.Round(_zoom + delta, 2), Math.Min(0.3, _zoom), 2.5);
     }
 
     // --- Sélection et impact ---
