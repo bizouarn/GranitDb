@@ -13,7 +13,7 @@
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="10.0.16" PrivateAssets="all" />
     <PackageReference Include="MudBlazor" Version="9.15.0" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
-    <PackageReference Include="Wpflow.Blazor" Version="1.2.2" />
+    <PackageReference Include="Wpflow.Blazor" Version="1.3.0" />
   </ItemGroup>
 
   <ItemGroup>
