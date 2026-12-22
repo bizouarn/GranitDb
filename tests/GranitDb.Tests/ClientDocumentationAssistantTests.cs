@@ -119,15 +119,42 @@ public class ClientDocumentationAssistantTests : ShellTestBase
     }
 
     [BunitFact]
-    public void Without_the_assistant_only_sensitive_detection_is_offered()
+    public void Without_the_assistant_the_rules_and_sensitive_detection_are_offered()
     {
         Serve(false, "[]");
 
         var page = Open();
 
         page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll(".ai-off")));
-        Assert.Empty(page.FindAll(".generate-descriptions"));
+        Assert.NotEmpty(page.FindAll(".generate-descriptions"));
+        Assert.Empty(page.FindAll(".documentation-mode"));
         Assert.NotEmpty(page.FindAll(".detect-sensitive"));
+    }
+
+    [BunitFact]
+    public void Without_the_assistant_the_batch_runs_by_rules_and_lists_its_proposals_at_once()
+    {
+        Serve(false, "[]");
+        var inner = Override;
+        var generated = false;
+        Override = r =>
+        {
+            if (r.Method == HttpMethod.Post && r.RequestUri!.AbsolutePath == "/api/v1/DescriptionSuggestions/database/d1/generate")
+            {
+                generated = r.RequestUri.Query == "?mode=rules";
+                return FakeApi.Json("""{"databaseId":"d1","state":"done","tablesTotal":2,"tablesDone":2,"suggested":1,"fromRules":1,"failed":0,"errors":[],"startedAt":"2026-11-19T10:00:00Z","finishedAt":"2026-11-19T10:00:00Z"}""");
+            }
+
+            if (generated && r.Method == HttpMethod.Get && r.RequestUri!.AbsolutePath == "/api/v1/DescriptionSuggestions/database/d1") return FakeApi.Json($"[{One}]");
+            return inner(r);
+        };
+        var page = Open();
+        page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll(".generate-descriptions")));
+
+        page.Find(".generate-descriptions").Click();
+
+        page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll("tr[data-suggestion='s1']")));
+        Assert.Contains("dont 1 par les règles", page.Find(".job-state").TextContent);
     }
 
     [BunitFact]

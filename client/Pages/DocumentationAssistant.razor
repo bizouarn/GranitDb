@@ -10,11 +10,19 @@
 @inject Notifier Notifier
 @inject AuthState Auth
 
-<PageShell Title="Assistant de documentation" DatabaseId="@Id" DatabaseName="@_databaseName" Description="Propose des descriptions pour les éléments qui n'en ont pas, avec un modèle d'IA léger et local qui ne reçoit que des noms, des types et des descriptions (jamais de valeur de ligne ni de colonne sensible). Rien n'est enregistré avant que vous acceptiez, et une description déjà saisie n'est jamais remplacée. Un modèle de petite taille se trompe sur les noms cryptiques : relisez chaque proposition." Error="@_error" ErrorChanged="@(v => _error = v)">
+<PageShell Title="Assistant de documentation" DatabaseId="@Id" DatabaseName="@_databaseName" Description="Propose des descriptions pour les éléments qui n'en ont pas : par des règles (clés, noms conventionnels, colonnes de même nom déjà documentées) et, si l'assistant d'IA est activé, avec un modèle léger et local qui ne reçoit que des noms, des types et des descriptions (jamais de valeur de ligne ni de colonne sensible). Rien n'est enregistré avant que vous acceptiez, et une description déjà saisie n'est jamais remplacée. Un modèle de petite taille se trompe sur les noms cryptiques : relisez chaque proposition." Error="@_error" ErrorChanged="@(v => _error = v)">
 
     <MudStack Row="true" Spacing="2" Class="mb-3" Wrap="Wrap.Wrap" AlignItems="AlignItems.Center">
-        @if (_capabilities.AllowAi && Auth.CanEdit)
+        @if (Auth.CanEdit)
         {
+            @if (_capabilities.AllowAi)
+            {
+                <NativeSelect AriaLabel="Mode de documentation" Class="documentation-mode" Value="@_mode" ValueChanged="@(v => _mode = v)">
+                    <option value="hybrid">Hybride : règles puis IA</option>
+                    <option value="rules">Règles seules</option>
+                    <option value="ai">IA seule</option>
+                </NativeSelect>
+            }
             <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="GenerateAsync" Disabled="_busy || Running" Class="generate-descriptions"
                        StartIcon="@Icons.Material.Filled.AutoAwesome">Documenter les éléments sans description</MudButton>
         }
@@ -33,7 +41,7 @@
 
     @if (!_capabilities.AllowAi)
     {
-        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3 ai-off">L'assistant d'IA est désactivé sur ce serveur (Catalog:AllowAi) : seule la détection des colonnes sensibles est disponible.</MudAlert>
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3 ai-off">L'assistant d'IA est désactivé sur ce serveur (Catalog:AllowAi) : les colonnes sont documentées par les règles seules, sans modèle.</MudAlert>
     }
 
     @if (_job != null)
@@ -88,13 +96,18 @@
     private readonly Dictionary<string, string> _edited = new();
     private SuggestionJobView? _job;
     private CancellationTokenSource? _poll;
+    private string _mode = "hybrid";
+
+    private string Mode => _capabilities.AllowAi ? _mode : "rules";
+
+    private string ByRules => _job is { FromRules: > 0 } ? $", dont {_job.FromRules} par les règles" : "";
 
     private bool Running => _job?.State == "running";
 
     private string JobText => _job == null ? "" : _job.State switch
     {
-        "running" => $"Documentation en cours : {_job.TablesDone} / {_job.TablesTotal} table(s), {_job.Suggested} proposition(s).",
-        "done" => $"Terminée : {_job.Suggested} proposition(s){(_job.Failed > 0 ? $", {_job.Failed} échec(s)" : "")}.",
+        "running" => $"Documentation en cours : {_job.TablesDone} / {_job.TablesTotal} table(s), {_job.Suggested} proposition(s){ByRules}.",
+        "done" => $"Terminée : {_job.Suggested} proposition(s){ByRules}{(_job.Failed > 0 ? $", {_job.Failed} échec(s)" : "")}.",
         "cancelled" => $"Arrêtée : {_job.Suggested} proposition(s) gardée(s) ; relancez pour reprendre là où elle s'est arrêtée.",
         _ => $"Interrompue : {_job.Suggested} proposition(s)."
     };
@@ -141,8 +154,9 @@
 
     private Task GenerateAsync() => RunAsync(async () =>
     {
-        _job = await Api.GenerateSuggestionsAsync(Id);
-        StartPolling();
+        _job = await Api.GenerateSuggestionsAsync(Id, Mode);
+        if (Running) StartPolling();
+        else _items = await Api.GetSuggestionsAsync(Id); // les règles ont fini dès la réponse
     });
 
     private Task CancelAsync() => RunAsync(async () => _job = await Api.CancelSuggestionJobAsync(Id));

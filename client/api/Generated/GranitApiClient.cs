@@ -3820,7 +3820,7 @@ namespace GranitDb.Client.Generated
         /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
         /// <returns>OK</returns>
         /// <exception cref="GranitApiException">A server side error occurred.</exception>
-        public virtual async System.Threading.Tasks.Task<SuggestionJobView> GenerateAsync(string databaseId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken))
+        public virtual async System.Threading.Tasks.Task<SuggestionJobView> GenerateAsync(string databaseId, string? mode = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken))
         {
             if (databaseId == null)
                 throw new System.ArgumentNullException("databaseId");
@@ -3841,6 +3841,12 @@ namespace GranitDb.Client.Generated
                     urlBuilder_.Append("api/v1/DescriptionSuggestions/database/");
                     urlBuilder_.Append(System.Uri.EscapeDataString(ConvertToString(databaseId, System.Globalization.CultureInfo.InvariantCulture)));
                     urlBuilder_.Append("/generate");
+                    urlBuilder_.Append('?');
+                    if (mode != null)
+                    {
+                        urlBuilder_.Append(System.Uri.EscapeDataString("mode")).Append('=').Append(System.Uri.EscapeDataString(ConvertToString(mode, System.Globalization.CultureInfo.InvariantCulture))).Append('&');
+                    }
+                    urlBuilder_.Length--;
 
                     PrepareRequest(client_, request_, urlBuilder_);
 

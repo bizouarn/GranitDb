@@ -15,7 +15,7 @@ public record SuggestionView(string Id, string DatabaseId, string Kind, string T
     string Text, string Model, bool Uncertain, string Status, DateTime CreatedAt);
 
 /// <summary>Avancement d'une documentation en lot : tables vues, propositions créées, échecs avec leurs raisons.</summary>
-public record SuggestionJobView(string DatabaseId, string State, int TablesTotal, int TablesDone, int Suggested, int Failed,
+public record SuggestionJobView(string DatabaseId, string State, int TablesTotal, int TablesDone, int Suggested, int FromRules, int Failed,
     List<string> Errors, DateTime StartedAt, DateTime? FinishedAt);
 
 /// <summary>Texte retouché à l'acceptation (facultatif).</summary>
@@ -66,8 +66,9 @@ public static class SensitiveRules
 }
 
 /// <summary>
-///     Assistant de documentation : propose des descriptions de bases, tables, colonnes et relations au moyen du modèle d'IA, et des
-///     colonnes sensibles par règles. Les propositions vont dans une file de relecture ; accepter écrit dans le catalogue, avec
+///     Assistant de documentation : propose des descriptions de colonnes par règles (<see cref="DescriptionRules" />), de bases, tables,
+///     colonnes et relations au moyen du modèle d'IA, et des colonnes sensibles par règles. Trois modes : règles seules (sans IA),
+///     hybride (les règles d'abord, le modèle pour le reste) et IA seule. Les propositions vont dans une file de relecture ; accepter écrit dans le catalogue, avec
 ///     l'origine dans l'historique (« proposé par le modèle X »). Ne reçoit du catalogue que des noms, types, clés, descriptions
 ///     existantes et des comptes de profilage, jamais de valeur de ligne ni de colonne marquée sensible ; ne remplace jamais une
 ///     description déjà saisie.
@@ -82,6 +83,10 @@ public partial class DescriptionAssistant(ICatalogRepository repository, IAiProv
     public const int RelationsPerPrompt = 10;
 
     private const int MaxText = 300;
+
+    public const string ModeRules = "rules";
+    public const string ModeHybrid = "hybrid";
+    public const string ModeAi = "ai";
 
     private const string TableSchema = """
         {"type":"object","properties":{"table":{"type":"string"},"columns":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"description":{"type":"string"},"uncertain":{"type":"boolean"}},"required":["name","description","uncertain"],"additionalProperties":false}}},"required":["table","columns"],"additionalProperties":false}
@@ -108,7 +113,7 @@ public partial class DescriptionAssistant(ICatalogRepository repository, IAiProv
     {
         public readonly CancellationTokenSource Cancel = new();
         public string State = "running";
-        public int Total = total, Done, Suggested, Failed;
+        public int Total = total, Done, Suggested, FromRules, Failed;
         public readonly List<string> Errors = [];
         public readonly DateTime StartedAt = DateTime.UtcNow;
         public DateTime? FinishedAt;
@@ -116,7 +121,7 @@ public partial class DescriptionAssistant(ICatalogRepository repository, IAiProv
 
         public SuggestionJobView View()
         {
-            lock (this) return new SuggestionJobView(DatabaseId, State, Total, Done, Suggested, Failed, [.. Errors], StartedAt, FinishedAt);
+            lock (this) return new SuggestionJobView(DatabaseId, State, Total, Done, Suggested, FromRules, Failed, [.. Errors], StartedAt, FinishedAt);
         }
     }
 
@@ -150,7 +155,8 @@ public partial class DescriptionAssistant(ICatalogRepository repository, IAiProv
         public required Dictionary<string, ColumnInfo> ColumnById;
         public required Dictionary<string, TableInfo> TableById;
         public required List<RelationInfo> Relations;
-        public required HashSet<string> Decided; // « type:id » déjà proposés (en attente ou refusés)
+        public required HashSet<string> Decided; // « type:id » que le modèle ne reprend pas : en attente, ou refusés (sauf refus d'une règle)
+        public required HashSet<string> Proposed; // « type:id » en attente ou refusés, quelle que soit l'origine : les règles ne les reprennent pas
     }
 
     private async Task<Context> LoadAsync(string databaseId, CancellationToken ct)
@@ -165,9 +171,44 @@ public partial class DescriptionAssistant(ICatalogRepository repository, IAiProv
         {
             Database = database, Tables = tables, Columns = columns.ToLookup(c => c.TableId), ColumnById = columns.ToDictionary(c => c.Id),
             TableById = tables.ToDictionary(t => t.Id), Relations = relations,
-            Decided = suggestions.Where(s => s.Kind == DescriptionSuggestionInfo.KindDescription && s.Status != DescriptionSuggestionInfo.Accepted)
-                .Select(s => $"{s.TargetType}:{s.TargetId}").ToHashSet()
+            // Refuser le texte d'une règle laisse le modèle essayer.
+            Decided = Open(suggestions).Where(s => s.Status == DescriptionSuggestionInfo.Pending || s.Model != DescriptionRules.Source)
+                .Select(s => $"{s.TargetType}:{s.TargetId}").ToHashSet(),
+            Proposed = Open(suggestions).Select(s => $"{s.TargetType}:{s.TargetId}").ToHashSet()
         };
+    }
+
+    private static IEnumerable<DescriptionSuggestionInfo> Open(IEnumerable<DescriptionSuggestionInfo> suggestions) =>
+        suggestions.Where(s => s.Kind == DescriptionSuggestionInfo.KindDescription && s.Status != DescriptionSuggestionInfo.Accepted);
+
+    // ---- Règles -----------------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    ///     Met en file les descriptions que les règles savent écrire pour ces colonnes. <paramref name="explicitRun" /> reprend les
+    ///     éléments déjà proposés ou refusés ; <paramref name="withProfile" /> ajoute les constats de profil.
+    /// </summary>
+    private async Task<int> SuggestByRulesAsync(Context ctx, IEnumerable<ColumnInfo> columns, bool explicitRun, bool withProfile, CancellationToken ct)
+    {
+        var rules = new DescriptionRules(ctx.Tables, ctx.ColumnById.Values, ctx.Relations);
+        columns = columns.ToList();
+        var profiles = new Dictionary<string, ColumnProfileInfo>();
+        if (withProfile)
+            foreach (var tableId in columns.Select(c => c.TableId).Distinct())
+                foreach (var profile in await repository.FindAsync<ColumnProfileInfo>(nameof(ColumnProfileInfo.TableId), tableId, ct))
+                    profiles[profile.ColumnId] = profile;
+        var now = DateTime.UtcNow;
+        var created = new List<DescriptionSuggestionInfo>();
+        foreach (var column in columns)
+        {
+            if (!string.IsNullOrWhiteSpace(column.Description) || (!explicitRun && ctx.Proposed.Contains($"column:{column.Id}"))) continue;
+            if (rules.Describe(column, profiles.GetValueOrDefault(column.Id)) is not { } rule) continue;
+            var suggestion = New(ctx, "column", column.Id, Clean(rule.Text), rule.Uncertain, now);
+            suggestion.Model = DescriptionRules.Source;
+            created.Add(suggestion);
+        }
+
+        await StoreAsync(ctx.Database.Id, created, ct);
+        return created.Count;
     }
 
     private static string Cut(string? text, int max = 120)
@@ -381,6 +422,9 @@ public partial class DescriptionAssistant(ICatalogRepository repository, IAiProv
     {
         if (await repository.GetAsync<DatabaseInfo>(databaseId, ct) == null) return null;
         var ctx = await LoadAsync(databaseId, ct);
+        var allowAi = catalog.Value.AllowAi;
+        if (!allowAi && targetType is DescriptionSuggestionInfo.TargetDatabase or DescriptionSuggestionInfo.TargetTable or DescriptionSuggestionInfo.TargetRelation)
+            throw new GranitExceptions("Sans l'assistant d'IA (Catalog:AllowAi = false), seules les colonnes peuvent être proposées, par des règles.");
         string id;
         int made;
         switch (targetType)
@@ -398,9 +442,14 @@ public partial class DescriptionAssistant(ICatalogRepository repository, IAiProv
                 break;
             case DescriptionSuggestionInfo.TargetColumn:
                 var column = ctx.ColumnById.GetValueOrDefault(targetId ?? "") ?? throw new GranitExceptions("Cette colonne n'existe pas dans cette base.");
-                if (column.IsSensitive) throw new GranitExceptions("Cette colonne est marquée sensible : elle n'est jamais envoyée au modèle.");
                 id = column.Id;
                 EnsureBlank(column.Description, column.Name);
+                // Une règle refusée n'est pas reproposée ici : c'est au tour du modèle.
+                var ruleRejected = allowAi && ctx.Proposed.Contains($"column:{id}") && !ctx.Decided.Contains($"column:{id}");
+                made = ruleRejected ? 0 : await SuggestByRulesAsync(ctx, [column], true, !allowAi, ct);
+                if (made > 0) break;
+                if (column.IsSensitive) throw new GranitExceptions("Cette colonne est marquée sensible : elle n'est jamais envoyée au modèle.");
+                if (!allowAi) throw new GranitExceptions("Aucune règle ne sait décrire cette colonne, et l'assistant d'IA est désactivé.");
                 made = await SuggestTableAsync(ctx, ctx.TableById[column.TableId], false, new HashSet<string> { column.Id }, true, ct);
                 break;
             case DescriptionSuggestionInfo.TargetRelation:
@@ -444,13 +493,17 @@ public partial class DescriptionAssistant(ICatalogRepository repository, IAiProv
     }
 
     /// <summary>
-    ///     Lance en arrière-plan la documentation des éléments sans description d'une base : la base, puis chaque table avec ses colonnes,
-    ///     puis les relations. Annulable ; reprenable (un élément déjà proposé, accepté ou refusé n'est pas repris). <c>null</c> si la base n'existe pas.
+    ///     Documente les éléments sans description d'une base. <paramref name="mode" /> : <c>rules</c> (règles seules, sans IA, terminé au
+    ///     retour), <c>hybrid</c> (les règles, puis le modèle en arrière-plan pour le reste) ou <c>ai</c> ; par défaut hybride si l'IA est
+    ///     activée, règles sinon. Annulable ; reprenable (un élément déjà proposé ou refusé n'est pas repris). <c>null</c> si la base n'existe pas.
     /// </summary>
-    public async Task<SuggestionJobView?> StartJobAsync(string databaseId, CancellationToken ct = default)
+    public async Task<SuggestionJobView?> StartJobAsync(string databaseId, string? mode = null, CancellationToken ct = default)
     {
-        if (!catalog.Value.AllowAi)
-            throw new GranitExceptions("L'assistant d'IA est désactivé (Catalog:AllowAi = false) : il envoie des noms et descriptions du catalogue à un modèle.");
+        var allowAi = catalog.Value.AllowAi;
+        mode = string.IsNullOrWhiteSpace(mode) ? allowAi ? ModeHybrid : ModeRules : mode.Trim().ToLowerInvariant();
+        if (mode is not (ModeRules or ModeHybrid or ModeAi)) throw new GranitExceptions("Le mode doit valoir rules, hybrid ou ai.");
+        if (mode != ModeRules && !allowAi)
+            throw new GranitExceptions("L'assistant d'IA est désactivé (Catalog:AllowAi = false) : seul le mode « règles » est disponible.");
         if (await repository.GetAsync<DatabaseInfo>(databaseId, ct) == null) return null;
         var ctx = await LoadAsync(databaseId, ct);
         var todo = ctx.Tables.Where(t => t.TableType != "Virtual").ToList();
@@ -461,6 +514,28 @@ public partial class DescriptionAssistant(ICatalogRepository repository, IAiProv
             if (Jobs.TryGetValue(databaseId, out var running) && running.State == "running")
                 throw new GranitExceptions("Une documentation est déjà en cours pour cette base.");
             Jobs[databaseId] = job = new Job(databaseId, todo.Count);
+        }
+
+        try
+        {
+            if (mode != ModeAi)
+            {
+                var made = await SuggestByRulesAsync(ctx, todo.SelectMany(t => ctx.Columns[t.Id]), false, mode == ModeRules, ct);
+                lock (job) job.FromRules = job.Suggested = made;
+                // Relu : le modèle ne doit pas redemander ce que les règles viennent de proposer.
+                if (mode == ModeHybrid) ctx = await LoadAsync(databaseId, ct);
+            }
+        }
+        catch
+        {
+            lock (job) (job.State, job.FinishedAt) = ("failed", DateTime.UtcNow);
+            throw;
+        }
+
+        if (mode == ModeRules)
+        {
+            lock (job) (job.State, job.Done, job.FinishedAt) = ("done", job.Total, DateTime.UtcNow);
+            return job.View();
         }
 
         _ = Task.Run(() => RunAsync(job, ctx, todo));

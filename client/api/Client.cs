@@ -94,8 +94,12 @@ public partial class Client(HttpClient http, SessionHandler? sessionHandler = nu
     public Task<List<SuggestionView>> GetSuggestionsAsync(string databaseId, string? status = null) =>
         CallAsync(() => _api.Suggestions.ListAsync(databaseId, status));
 
-    /// <summary>Lance la documentation en lot (arrière-plan) ; lève <see cref="ApiException" /> si l'IA est désactivée ou déjà en cours.</summary>
-    public Task<SuggestionJobView> GenerateSuggestionsAsync(string databaseId) => CallAsync(() => _api.Suggestions.GenerateAsync(databaseId));
+    /// <summary>
+    ///     Lance la documentation en lot (<c>rules</c>, <c>hybrid</c> ou <c>ai</c>) ; lève <see cref="ApiException" /> si le mode demande
+    ///     l'IA désactivée, ou si une documentation est déjà en cours.
+    /// </summary>
+    public Task<SuggestionJobView> GenerateSuggestionsAsync(string databaseId, string mode) =>
+        CallAsync(() => _api.Suggestions.GenerateAsync(databaseId, mode));
 
     /// <summary>Avancement du dernier lot ; <c>null</c> si aucun n'a été lancé.</summary>
     public Task<SuggestionJobView?> GetSuggestionJobAsync(string databaseId) =>
