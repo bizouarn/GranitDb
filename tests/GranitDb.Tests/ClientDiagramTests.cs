@@ -521,7 +521,7 @@ public class ClientDiagramPageTests : IAsyncLifetime
     }
 
     [BunitFact]
-    public void Dragging_a_table_does_not_clear_the_selection()
+    public void Dragging_another_table_selects_it_like_wpflow_does()
     {
         var page = Open();
         DiagramGestures.ClickTable(page, "customers");
@@ -529,9 +529,11 @@ public class ClientDiagramPageTests : IAsyncLifetime
 
         DiagramGestures.Drag(page, "orders", (10, 10), (80, 80));
 
-        Assert.NotEmpty(page.FindAll("#impact"));
+        page.WaitForAssertion(() =>
+            Assert.Contains("wf-selected", page.Find(".er-node[data-table='orders']").Closest(".wf-node")!.ClassName));
+        Assert.DoesNotContain("wf-selected", page.Find(".er-node[data-table='customers']").Closest(".wf-node")!.ClassName);
+        Assert.Contains(_api.Requests, r => r.RequestUri!.AbsolutePath == "/api/v1/Impact/table/t2");
     }
-
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -578,6 +580,19 @@ public class ClientDiagramPageTests : IAsyncLifetime
     }
 
     [BunitFact]
+    public void Ctrl_click_on_the_background_keeps_the_selection()
+    {
+        var page = Open();
+        DiagramGestures.ClickTable(page, "customers");
+        DiagramGestures.ModifiedClickTable(page, "tags");
+
+        DiagramGestures.Press(page, ".wf-flow", ctrl: true);
+        DiagramGestures.Release(page);
+
+        Assert.Equal(2, page.FindAll(".wf-node.wf-selected").Count);
+    }
+
+    [BunitFact]
     public void Escape_or_the_background_clears_a_selection_of_several_tables()
     {
         var page = Open();
@@ -604,7 +619,7 @@ public class ClientDiagramPageTests : IAsyncLifetime
     }
 
     [BunitFact]
-    public void Dragging_a_table_moves_it_without_selecting_it()
+    public void Dragging_a_table_moves_it()
     {
         var page = Open();
         var before = Translate(page, "tags");
@@ -612,10 +627,7 @@ public class ClientDiagramPageTests : IAsyncLifetime
         DiagramGestures.Drag(page, "tags", (100, 100), (260, 180));
 
         Assert.NotEqual(before, Translate(page, "tags"));
-        Assert.DoesNotContain("wf-selected", page.Find(".er-node[data-table='tags']").Closest(".wf-node")!.ClassName);
-        Assert.DoesNotContain(_api.Requests, r => r.RequestUri!.AbsolutePath.StartsWith("/api/v1/Impact/"));
     }
-
     [BunitFact]
     public void A_table_dragged_past_the_left_edge_shifts_the_drawing_without_anything_moving_on_screen()
     {

@@ -8,7 +8,7 @@
 
 @* Affichage interactif d'un diagramme, au-dessus de Wpflow.Blazor : les tables sont des nœuds (glisser, zoom, déplacement de la vue,
    minimap), les relations des liens dont le tracé vient d'ErDiagram. Wpflow fait les gestes de sélection (Maj ou Ctrl + clic,
-   Maj + glisser) et la page garde la liste des tables sélectionnées. *@
+   Maj + glisser, clic dans le vide) : la page ne fait que suivre la sélection, et peut la vider ou la réduire. *@
 <div class="er-canvas" @ref="_host">
     @* Un autre dessin (ViewKey) recrée la vue, qui le cadre dès qu'elle connaît sa taille. *@
     <FlowView @key="ViewKey" @ref="_flow" Class="er-flow" Nodes="_nodes" NodesChanged="n => _nodes = n" Edges="_edges"
@@ -19,7 +19,7 @@
               NodesFocusable="false" EdgesFocusable="false" AnnounceSelection="false" ZoomOnDoubleClick="false" ShowBackground="true"
               OnNodesChange="NodesChanging" OnNodeClick="NodeClickAsync" OnNodeDoubleClick="NodeDoubleClickAsync"
               OnNodeDragStart="DragStarted" OnNodeDrag="DraggingAsync" OnNodeDragStop="DragStoppedAsync"
-              OnPaneClick="PaneClickAsync" OnSelectionChange="SelectionChangedAsync">
+              OnSelectionChange="SelectionChangedAsync">
         <FlowMiniMap NodeColor="MiniMapColor" Width="170" Height="120" Zoomable="true" />
         <FlowControls ShowInteractive="false" ZoomInLabel="Zoom avant" ZoomOutLabel="Zoom arrière"
                       FitViewLabel="Ajuster à l'écran" />
@@ -59,8 +59,6 @@
     private List<(string Id, double X, double Y)> _dragStart = [];
     private bool _outside;
 
-    /// <summary>La sélection d'avant l'appui en cours, tant qu'on ne sait pas si c'est un clic ou un glisser.</summary>
-    private List<string>? _replaced;
 
     public ErDiagramView()
     {
@@ -114,9 +112,7 @@
     /// </summary>
     [Parameter] public EventCallback<(IReadOnlyList<ErNode> Nodes, string? DomainId)> OnDroppedOutside { get; set; }
 
-    /// <summary>Clic dans le vide du dessin (hors de toute table) : la sélection peut être levée.</summary>
-    [Parameter] public EventCallback OnClearSelection { get; set; }
-
+    /// <summary>Retour à la table entière : clic sur la table dont une colonne était choisie.</summary>
     [Parameter] public EventCallback<string> OnSelectTable { get; set; }
 
     /// <summary>Double-clic sur une table (ou une de ses colonnes) : ouvrir sa fiche.</summary>
@@ -263,42 +259,27 @@
     /// <summary>La colonne visée par un geste sur un nœud (null : l'en-tête de la table).</summary>
     private static string? ColumnOf(NodeEventArgs e) => e.TargetData.GetValueOrDefault("column-id");
 
+    /// <summary>La table est déjà sélectionnée par Wpflow : reste à savoir si le clic vise une de ses colonnes.</summary>
     private Task NodeClickAsync(NodeEventArgs e)
     {
-        _replaced = null;
-        // La sélection est déjà faite par Wpflow. Le relâchement ne dit pas si Ctrl était enfoncé : on lit le résultat.
-        var selected = _flow!.SelectedNodes;
-        if (selected.Count != 1) return Task.CompletedTask; // un groupe, ou la table vient d'être retirée de la sélection
-        // Une autre table que celle cliquée : elle reste seule après le retrait, son impact revient.
-        if (selected[0].Id != e.Node.Id) return OnSelectTable.InvokeAsync(selected[0].Id);
-        return ColumnOf(e) is { } column
-            ? OnSelectColumn.InvokeAsync((e.Node.Id, column))
-            : OnSelectTable.InvokeAsync(e.Node.Id);
+        if (_flow!.SelectedNodes is not [var only] || only.Id != e.Node.Id) return Task.CompletedTask;
+        if (ColumnOf(e) is { } column) return OnSelectColumn.InvokeAsync((e.Node.Id, column));
+        return SelectedColumnId == null ? Task.CompletedTask : OnSelectTable.InvokeAsync(e.Node.Id);
     }
-
     private Task NodeDoubleClickAsync(NodeEventArgs e) => OnOpenTable.InvokeAsync((e.Node.Id, ColumnOf(e)));
 
-    /// <summary>Un clic dans le vide lève la sélection, sauf avec Maj (on est en train de la composer au rectangle).</summary>
-    private Task PaneClickAsync(PaneEventArgs e) => e.Pointer.Shift ? Task.CompletedTask : OnClearSelection.InvokeAsync();
     private Task SelectionChangedAsync(SelectionChangeArgs e)
     {
         var tables = e.Nodes.Select(n => n.Id).ToList();
-        if (Selection.SetEquals(tables)) return Task.CompletedTask;
-        _replaced = Selection.ToList();
-        return OnSelectionChanged.InvokeAsync(tables);
+        // L'écho d'une sélection que la page vient de demander n'est pas un changement.
+        return Selection.SetEquals(tables) ? Task.CompletedTask : OnSelectionChanged.InvokeAsync(tables);
     }
-
     /// <summary>Les tables du modèle que Wpflow déplace (celle saisie, ou toute la sélection).</summary>
     private List<ErNode> Dragged(NodeDragEventArgs e) =>
         e.Nodes.Select(n => Diagram.Node(n.Id)).OfType<ErNode>().ToList();
 
-    private async Task DragStarted(NodeDragEventArgs e)
+    private void DragStarted(NodeDragEventArgs e)
     {
-        // Wpflow sélectionne à l'appui : glisser une table hors de la sélection ne doit que la déplacer.
-        var replaced = _replaced;
-        _replaced = null;
-        if (e.Nodes.Count == 1 && replaced != null && !replaced.Contains(e.Node.Id))
-            await OnSelectionChanged.InvokeAsync(replaced);
         _outside = false;
         // Le modèle n'a pas encore bougé : ce sont les places à rendre si les tables sont déposées hors du dessin.
         _dragStart = Dragged(e).Select(n => (n.Id, n.X, n.Y)).ToList();
