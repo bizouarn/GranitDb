@@ -134,6 +134,23 @@ public class ErDiagramTests
     }
 
     [Fact]
+    public void A_table_left_of_or_above_the_origin_shifts_the_whole_drawing_back_into_positive_places()
+    {
+        var diagram = ErDiagram.Build(Shop());
+        Assert.Equal((0d, 0d), diagram.Normalize());
+        var orders = diagram.Node("t-o")!;
+        var customers = diagram.Node("t-c")!;
+        (orders.X, orders.Y) = (-200, -50);
+        var gap = (customers.X - orders.X, customers.Y - orders.Y);
+
+        var shift = diagram.Normalize();
+
+        Assert.Equal((200 + ErDiagram.Margin, 50 + ErDiagram.Margin), shift);
+        Assert.Equal((ErDiagram.Margin, ErDiagram.Margin), (orders.X, orders.Y));
+        Assert.Equal(gap, (customers.X - orders.X, customers.Y - orders.Y));
+    }
+
+    [Fact]
     public void Tables_without_relations_go_below_the_graph()
     {
         var diagram = ErDiagram.Build(Shop());
@@ -515,6 +532,64 @@ public class ClientDiagramPageTests : IAsyncLifetime
         Assert.NotEmpty(page.FindAll("#impact"));
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void Shift_or_ctrl_click_builds_a_selection_of_several_tables(bool shift, bool ctrl)
+    {
+        var page = Open();
+        DiagramGestures.ClickTable(page, "customers");
+        page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll("#impact")));
+
+        DiagramGestures.ModifiedClickTable(page, "tags", shift, ctrl);
+
+        page.WaitForAssertion(() => Assert.Contains("2 tables sélectionnées", page.Find(".er-group").TextContent));
+        Assert.Contains("er-selected", page.Find(".er-node[data-table='customers']").ClassName);
+        Assert.Contains("er-selected", page.Find(".er-node[data-table='tags']").ClassName);
+        Assert.Empty(page.FindAll("#impact"));
+
+        // Retirer une table : il en reste une, son impact revient.
+        DiagramGestures.ModifiedClickTable(page, "tags", shift, ctrl);
+
+        page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll("#impact")));
+        Assert.Empty(page.FindAll(".er-group"));
+        Assert.DoesNotContain("er-selected", page.Find(".er-node[data-table='tags']").ClassName);
+    }
+
+    [BunitFact]
+    public void Dragging_one_of_the_selected_tables_moves_them_all()
+    {
+        var page = Open();
+        DiagramGestures.ClickTable(page, "customers");
+        DiagramGestures.ModifiedClickTable(page, "tags");
+        var customers = Translate(page, "customers");
+        var tags = Translate(page, "tags");
+        var orders = Translate(page, "orders");
+
+        DiagramGestures.Drag(page, "tags", (100, 100), (260, 180));
+
+        var moved = Translate(page, "tags");
+        Assert.NotEqual(tags, moved);
+        var after = Translate(page, "customers");
+        Assert.Equal(moved.X - tags.X, after.X - customers.X, 2);
+        Assert.Equal(moved.Y - tags.Y, after.Y - customers.Y, 2);
+        Assert.Equal(orders, Translate(page, "orders"));
+        Assert.NotEmpty(page.FindAll(".er-group"));
+    }
+
+    [BunitFact]
+    public void Escape_or_the_background_clears_a_selection_of_several_tables()
+    {
+        var page = Open();
+        DiagramGestures.ClickTable(page, "customers");
+        DiagramGestures.ModifiedClickTable(page, "tags");
+
+        DiagramGestures.ClickBackground(page);
+
+        page.WaitForAssertion(() => Assert.Empty(page.FindAll(".er-group")));
+        Assert.Empty(page.FindAll(".er-node.er-selected"));
+    }
+
     [BunitFact]
     public void Clicking_a_column_shows_the_impact_of_that_column()
     {
@@ -539,6 +614,27 @@ public class ClientDiagramPageTests : IAsyncLifetime
         Assert.NotEqual(before, Translate(page, "tags"));
         Assert.DoesNotContain("er-selected", page.Find(".er-node[data-table='tags']").ClassName);
         Assert.DoesNotContain(_api.Requests, r => r.RequestUri!.AbsolutePath.StartsWith("/api/v1/Impact/"));
+    }
+
+    [BunitFact]
+    public void A_table_dragged_past_the_left_edge_shifts_the_drawing_without_anything_moving_on_screen()
+    {
+        var page = Open();
+        var tags = Translate(page, "tags");
+        var customers = Translate(page, "customers");
+
+        DiagramGestures.Drag(page, "tags", (1000, 100), (100, 100));
+
+        var moved = Translate(page, "tags");
+        var others = Translate(page, "customers");
+        Assert.Equal(ErDiagram.Margin, moved.X, 2);
+        Assert.True(others.X > customers.X); // tout a été recalé vers la droite…
+        var view = page.Find(".wf-viewport").GetAttribute("style")!;
+        var offset = double.Parse(System.Text.RegularExpressions.Regex.Match(view, @"translate\((-?[\d.]+)px").Groups[1].Value,
+            CultureInfo.InvariantCulture);
+        // … et la vue recule d'autant : la table non déplacée reste au même endroit de l'écran (échelle 1 sous bUnit).
+        Assert.Equal(customers.X, others.X + offset, 2);
+        Assert.True(tags.X - 900 < 0);
     }
 
     [BunitFact]
