@@ -19,9 +19,10 @@
     font-family: inherit;
 }
 
-/* La sélection est montrée par er-selected : pas de second contour de Wpflow. */
+/* Le contour de sélection de Wpflow, plus épais et à la couleur de l'application. */
 .er-canvas ::deep .wf-node.wf-selected::after {
-    display: none;
+    border: 3px solid var(--mud-palette-primary);
+    border-radius: 6px;
 }
 
 .er-edge {
@@ -116,9 +117,6 @@
     color: var(--mud-palette-text-secondary);
 }
 
-.er-node.er-selected {
-    box-shadow: 0 0 0 3px var(--mud-palette-primary);
-}
 
 .er-node.er-dependent {
     box-shadow: 0 0 0 3px var(--mud-palette-error);
@@ -146,9 +144,6 @@
     opacity: .7;
 }
 
-.er-node.er-frontier.er-selected {
-    outline: 3px dashed var(--mud-palette-primary);
-}
 
 .er-node.er-frontier.er-dependent {
     outline: 3px dashed var(--mud-palette-error);

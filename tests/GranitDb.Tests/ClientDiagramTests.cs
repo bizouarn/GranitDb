@@ -455,7 +455,7 @@ public class ClientDiagramPageTests : IAsyncLifetime
             Assert.Contains("orders", page.Find("#impact").TextContent);
             Assert.Contains("direct", page.Find("#impact").TextContent);
         });
-        Assert.Contains("er-selected", page.Find(".er-node[data-table='customers']").ClassName);
+        Assert.Contains("wf-selected", page.Find(".er-node[data-table='customers']").Closest(".wf-node")!.ClassName);
         Assert.Contains("er-dependent", page.Find(".er-node[data-table='orders']").ClassName);
         Assert.Contains("er-edge-active", page.Find("path.er-edge").ClassName);
         Assert.Contains(_api.Requests, r => r.RequestUri!.AbsolutePath == "/api/v1/Impact/table/t1");
@@ -474,7 +474,7 @@ public class ClientDiagramPageTests : IAsyncLifetime
 
         page.WaitForAssertion(() => Assert.Empty(page.FindAll("#impact")));
         Assert.Empty(page.FindAll(".er-legend"));
-        Assert.DoesNotContain("er-selected", page.Find(".er-node[data-table='customers']").ClassName);
+        Assert.DoesNotContain("wf-selected", page.Find(".er-node[data-table='customers']").Closest(".wf-node")!.ClassName);
         Assert.Empty(page.FindAll("path.er-edge-active"));
     }
 
@@ -544,8 +544,8 @@ public class ClientDiagramPageTests : IAsyncLifetime
         DiagramGestures.ModifiedClickTable(page, "tags", shift, ctrl);
 
         page.WaitForAssertion(() => Assert.Contains("2 tables sélectionnées", page.Find(".er-group").TextContent));
-        Assert.Contains("er-selected", page.Find(".er-node[data-table='customers']").ClassName);
-        Assert.Contains("er-selected", page.Find(".er-node[data-table='tags']").ClassName);
+        Assert.Contains("wf-selected", page.Find(".er-node[data-table='customers']").Closest(".wf-node")!.ClassName);
+        Assert.Contains("wf-selected", page.Find(".er-node[data-table='tags']").Closest(".wf-node")!.ClassName);
         Assert.Empty(page.FindAll("#impact"));
 
         // Retirer une table : il en reste une, son impact revient.
@@ -553,7 +553,7 @@ public class ClientDiagramPageTests : IAsyncLifetime
 
         page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll("#impact")));
         Assert.Empty(page.FindAll(".er-group"));
-        Assert.DoesNotContain("er-selected", page.Find(".er-node[data-table='tags']").ClassName);
+        Assert.DoesNotContain("wf-selected", page.Find(".er-node[data-table='tags']").Closest(".wf-node")!.ClassName);
     }
 
     [BunitFact]
@@ -587,7 +587,7 @@ public class ClientDiagramPageTests : IAsyncLifetime
         DiagramGestures.ClickBackground(page);
 
         page.WaitForAssertion(() => Assert.Empty(page.FindAll(".er-group")));
-        Assert.Empty(page.FindAll(".er-node.er-selected"));
+        Assert.Empty(page.FindAll(".wf-node.wf-selected"));
     }
 
     [BunitFact]
@@ -612,7 +612,7 @@ public class ClientDiagramPageTests : IAsyncLifetime
         DiagramGestures.Drag(page, "tags", (100, 100), (260, 180));
 
         Assert.NotEqual(before, Translate(page, "tags"));
-        Assert.DoesNotContain("er-selected", page.Find(".er-node[data-table='tags']").ClassName);
+        Assert.DoesNotContain("wf-selected", page.Find(".er-node[data-table='tags']").Closest(".wf-node")!.ClassName);
         Assert.DoesNotContain(_api.Requests, r => r.RequestUri!.AbsolutePath.StartsWith("/api/v1/Impact/"));
     }
 
