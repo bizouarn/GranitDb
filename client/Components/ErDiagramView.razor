@@ -19,14 +19,8 @@
               OnNodeDragStart="DragStarted" OnNodeDrag="DraggingAsync" OnNodeDragStop="DragStoppedAsync"
               OnPaneClick="_ => OnClearSelection.InvokeAsync()" OnInit="FitIfPendingAsync">
         <FlowMiniMap NodeColor="MiniMapColor" Width="170" Height="120" Zoomable="true" />
-        @* Les boutons de Wpflow ont des libellés anglais : les mêmes, en français. *@
-        <FlowControls ShowZoom="false" ShowFitView="false" ShowInteractive="false">
-            <ExtraContent>
-                <button type="button" title="Zoom avant" aria-label="Zoom avant" @onclick="() => _flow!.ZoomIn()">+</button>
-                <button type="button" title="Zoom arrière" aria-label="Zoom arrière" @onclick="() => _flow!.ZoomOut()">−</button>
-                <button type="button" title="Ajuster à l'écran" aria-label="Ajuster à l'écran" @onclick="FitAsync">⤢</button>
-            </ExtraContent>
-        </FlowControls>
+        <FlowControls ShowInteractive="false" ZoomInLabel="Zoom avant" ZoomOutLabel="Zoom arrière"
+                      FitViewLabel="Ajuster à l'écran" FitViewOptions="FitOptions" />
     </FlowView>
 </div>
 
@@ -39,6 +33,9 @@
     private const int VirtualizeAbove = 200;
 
     private static readonly Wpflow.Core.Rect Bounds = new(0, 0, 10_000_000, 10_000_000);
+
+    /// <summary>Le dessin entier, sans jamais l'agrandir au-delà de sa taille réelle.</summary>
+    private static readonly FitViewOptions FitOptions = new(0.05, MinZoom, 1);
 
     /// <summary>Ce qu'un nœud affiche : tout est dans le nœud, car Wpflow ne redessine un nœud que s'il change.</summary>
     private sealed record TableView(ErNode Table, string State, IReadOnlyList<string> RowStates);
@@ -138,15 +135,12 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender) => await FitIfPendingAsync();
 
-    /// <summary>Le dessin entier, sans jamais l'agrandir au-delà de sa taille réelle.</summary>
-    private Task FitAsync() => _flow!.FitView(new FitViewOptions(0.05, MinZoom, 1));
-
     /// <summary>Cadre le dessin dès que sa place à l'écran est connue.</summary>
     private async Task FitIfPendingAsync()
     {
         if (!_fitPending || _flow == null || _flow.Size.Width <= 0 || _nodes.Count == 0) return;
         _fitPending = false;
-        await FitAsync();
+        await _flow.FitView(FitOptions);
     }
 
     /// <summary>Ce qui, hors changement de diagramme, demande de redessiner : la sélection et les places (réorganisation en place).</summary>
