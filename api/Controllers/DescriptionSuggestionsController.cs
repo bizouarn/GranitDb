@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace GranitDB.API.Controllers;
 
 /// <summary>
-///     File de relecture de l'assistant de documentation : propositions de descriptions (modèle d'IA) et de colonnes sensibles (règles).
+///     File de relecture de l'assistant de documentation : propositions de descriptions (règles ou modèle d'IA) et de colonnes sensibles (règles).
 ///     Lire et relire demande le rôle éditeur ; rien n'est écrit dans le catalogue avant « accepter ».
 /// </summary>
 [Route("api/v1/[controller]")]
@@ -24,13 +24,14 @@ public class DescriptionSuggestionsController(DescriptionAssistant assistant) : 
     }
 
     /// <summary>
-    ///     Lance en arrière-plan la documentation des éléments sans description (base, tables, colonnes, relations). Demande
-    ///     <c>Catalog:AllowAi</c> ; une seule à la fois par base.
+    ///     Documente les éléments sans description. <c>mode</c> : <c>rules</c> (colonnes, par règles, sans IA), <c>hybrid</c> (règles puis
+    ///     modèle pour le reste) ou <c>ai</c> ; les deux derniers demandent <c>Catalog:AllowAi</c>. Par défaut hybride si l'IA est activée,
+    ///     règles sinon. Une seule documentation à la fois par base.
     /// </summary>
     [HttpPost("database/{databaseId}/generate")]
-    public async Task<IActionResult> Generate(string databaseId, CancellationToken ct)
+    public async Task<IActionResult> Generate(string databaseId, [FromQuery] string? mode, CancellationToken ct)
     {
-        var job = await assistant.StartJobAsync(databaseId, ct);
+        var job = await assistant.StartJobAsync(databaseId, mode, ct);
         return this.OkOrNotFound(job);
     }
 

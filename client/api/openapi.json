@@ -1214,6 +1214,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5759,6 +5766,10 @@
             "format": "int32"
           },
           "suggested": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "fromRules": {
             "type": "integer",
             "format": "int32"
           },

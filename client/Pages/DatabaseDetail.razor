@@ -64,7 +64,7 @@
                                      title="Documenter une table qui n'existe pas dans la source (fichier plat, service, table prévue)">Nouvelle table</MudMenuItem>
                         <MudMenuItem Href="@($"/databases/{Uri.EscapeDataString(_database.Id)}/documentation")" Class="documentation-assistant"
                                      Icon="@Icons.Material.Filled.AutoAwesome"
-                                     title="Propositions de descriptions (modèle d'IA local) et de colonnes sensibles, à relire avant d'être enregistrées">Assistant de documentation</MudMenuItem>
+                                     title="Propositions de descriptions (règles et modèle d'IA local) et de colonnes sensibles, à relire avant d'être enregistrées">Assistant de documentation</MudMenuItem>
                     }
                     <MudMenuItem Href="@($"/databases/{Uri.EscapeDataString(_database.Id)}/relations")" Class="relation-suggestions" Disabled="IsH2"
                                  Icon="@Icons.Material.Filled.AccountTree"
@@ -345,7 +345,7 @@
                                         <td>
                                             <InlineText Value="@column.Description" Placeholder="Décrire" Label="@($"Description de {column.Name}")"
                                                         OnSave="@(text => SaveColumnDescriptionAsync(column, text))" />
-                                            <SuggestButton Enabled="CanSuggest && !column.IsSensitive" DatabaseId="@Id" TargetType="column" TargetId="@column.Id" Description="@column.Description"
+                                            <SuggestButton Enabled="Auth.CanEdit" DatabaseId="@Id" TargetType="column" TargetId="@column.Id" Description="@column.Description"
                                                            OnAccepted="@(text => SuggestionAcceptedAsync(table, column, text))" />
                                             @if (_notesOpen.Contains(column.Id) || !string.IsNullOrWhiteSpace(column.MetaInfo))
                                             {

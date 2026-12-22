@@ -245,7 +245,7 @@ namespace GranitDb.Client.Models
         /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
         /// <returns>OK</returns>
         /// <exception cref="GranitApiException">A server side error occurred.</exception>
-        System.Threading.Tasks.Task<SuggestionJobView> GenerateAsync(string databaseId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken));
+        System.Threading.Tasks.Task<SuggestionJobView> GenerateAsync(string databaseId, string? mode = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken));
 
         /// <param name="cancellationToken">A cancellation token that can be used by other objects or threads to receive notice of cancellation.</param>
         /// <returns>OK</returns>
@@ -2050,6 +2050,9 @@ namespace GranitDb.Client.Models
 
         [System.Text.Json.Serialization.JsonPropertyName("suggested")]
         public int Suggested { get; set; } = default!;
+
+        [System.Text.Json.Serialization.JsonPropertyName("fromRules")]
+        public int FromRules { get; set; } = default!;
 
         [System.Text.Json.Serialization.JsonPropertyName("failed")]
         public int Failed { get; set; } = default!;

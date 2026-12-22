@@ -113,7 +113,7 @@ public sealed class DescriptionAssistantTests : IDisposable
         var (database, _) = await ImportAsync();
         var assistant = Assistant();
 
-        await assistant.StartJobAsync(database);
+        await assistant.StartJobAsync(database, "ai");
         var job = await WaitAsync(assistant, database);
         var list = (await assistant.ListAsync(database, null))!;
 
@@ -136,7 +136,7 @@ public sealed class DescriptionAssistantTests : IDisposable
     {
         var (database, _) = await ImportAsync();
         var assistant = Assistant();
-        await assistant.StartJobAsync(database);
+        await assistant.StartJobAsync(database, "ai");
         await WaitAsync(assistant, database);
 
         var list = (await assistant.ListAsync(database, null))!.ToDictionary(s => s.TargetLabel);
@@ -163,7 +163,7 @@ public sealed class DescriptionAssistantTests : IDisposable
         var (database, _) = await ImportAsync();
         var assistant = Assistant();
 
-        await assistant.StartJobAsync(database);
+        await assistant.StartJobAsync(database, "ai");
         await WaitAsync(assistant, database);
 
         var everything = string.Join("\n", _server.Prompts);
@@ -179,7 +179,7 @@ public sealed class DescriptionAssistantTests : IDisposable
     {
         var (database, _) = await ImportAsync();
         var assistant = Assistant();
-        await assistant.StartJobAsync(database);
+        await assistant.StartJobAsync(database, "ai");
         await WaitAsync(assistant, database);
 
         var forOrders = _server.Prompts.Single(p => p.Contains("Table : commandes"));
@@ -199,7 +199,7 @@ public sealed class DescriptionAssistantTests : IDisposable
         var database = (await _env.Importer.ImportSqliteAsync(stream, "large.db", "Large", null, true)).Database.Id;
         var assistant = Assistant();
 
-        await assistant.StartJobAsync(database);
+        await assistant.StartJobAsync(database, "ai");
         var job = await WaitAsync(assistant, database);
 
         Assert.Equal(3, _server.Prompts.Count(p => p.Contains("Table : large"))); // 15 + 15 + 10
@@ -212,7 +212,7 @@ public sealed class DescriptionAssistantTests : IDisposable
     {
         var (database, tables) = await ImportAsync();
         var assistant = Assistant();
-        await assistant.StartJobAsync(database);
+        await assistant.StartJobAsync(database, "ai");
         await WaitAsync(assistant, database);
         var suggestion = (await assistant.ListAsync(database, null))!.Single(s => s.TargetLabel == "commandes");
 
@@ -231,7 +231,7 @@ public sealed class DescriptionAssistantTests : IDisposable
     {
         var (database, tables) = await ImportAsync();
         var assistant = Assistant();
-        await assistant.StartJobAsync(database);
+        await assistant.StartJobAsync(database, "ai");
         await WaitAsync(assistant, database);
         var suggestion = (await assistant.ListAsync(database, null))!.Single(s => s.TargetLabel == "commandes");
         await _env.Repository.ModifyAsync<TableInfo>(tables["commandes"].Id, t => t.Description = "Saisi par une personne.");
@@ -247,13 +247,13 @@ public sealed class DescriptionAssistantTests : IDisposable
     {
         var (database, tables) = await ImportAsync();
         var assistant = Assistant();
-        await assistant.StartJobAsync(database);
+        await assistant.StartJobAsync(database, "ai");
         await WaitAsync(assistant, database);
         var suggestion = (await assistant.ListAsync(database, null))!.Single(s => s.TargetLabel == "commandes");
         await assistant.RejectAsync(database, suggestion.Id);
         _server.Prompts.Clear();
 
-        await assistant.StartJobAsync(database);
+        await assistant.StartJobAsync(database, "ai");
         await WaitAsync(assistant, database);
 
         Assert.DoesNotContain(await assistant.ListAsync(database, null), s => s.TargetLabel == "commandes");
@@ -273,12 +273,12 @@ public sealed class DescriptionAssistantTests : IDisposable
         var one = (await assistant.SuggestAsync(database, "column", column.Id))!;
         var described = await Assert.ThrowsAsync<GranitExceptions>(() => assistant.SuggestAsync(database, "table", tables["clients"].Id));
         var sensitive = (await _env.Repository.GetAllAsync<ColumnInfo>([new GranitDB.API.Models.CatalogFilter("TableId", tables["clients"].Id)])).Single(c => c.Name == "email");
-        var refused = await Assert.ThrowsAsync<GranitExceptions>(() => assistant.SuggestAsync(database, "column", sensitive.Id));
+        var byRule = (await assistant.SuggestAsync(database, "column", sensitive.Id))!; // sensible : les règles seules la décrivent
 
         Assert.Equal("commandes.total", one.TargetLabel);
         Assert.Contains("déjà une description", described.Message);
-        Assert.Contains("sensible", refused.Message);
-        Assert.Single(_server.Prompts); // un seul appel : rien n'est parti pour les refus
+        Assert.Equal("règles", byRule.Model);
+        Assert.Single(_server.Prompts); // un seul appel : rien n'est parti pour la colonne sensible ni pour le refus
         await Assert.ThrowsAsync<GranitExceptions>(() => assistant.SuggestAsync(database, "inconnu", null));
         Assert.Null(await assistant.SuggestAsync("absente", "table", null));
     }
@@ -288,7 +288,7 @@ public sealed class DescriptionAssistantTests : IDisposable
     {
         var (database, _) = await ImportAsync();
         var assistant = Assistant();
-        await assistant.StartJobAsync(database);
+        await assistant.StartJobAsync(database, "ai");
         await WaitAsync(assistant, database);
 
         var batch = (await assistant.AcceptConfidentAsync(database, "alice"))!;
@@ -346,13 +346,13 @@ public sealed class DescriptionAssistantTests : IDisposable
     public async Task The_assistant_refuses_to_start_when_disabled_and_one_job_runs_at_a_time_and_can_be_cancelled()
     {
         var (database, _) = await ImportAsync();
-        await Assert.ThrowsAsync<GranitExceptions>(() => Assistant(allowAi: false).StartJobAsync(database));
+        await Assert.ThrowsAsync<GranitExceptions>(() => Assistant(allowAi: false).StartJobAsync(database, "ai"));
 
         var slow = new ScriptedAiServer { Delay = TimeSpan.FromMilliseconds(400) };
         var assistant = Assistant(slow);
-        await assistant.StartJobAsync(database);
+        await assistant.StartJobAsync(database, "ai");
 
-        var second = await Assert.ThrowsAsync<GranitExceptions>(() => assistant.StartJobAsync(database));
+        var second = await Assert.ThrowsAsync<GranitExceptions>(() => assistant.StartJobAsync(database, "ai"));
         Assert.Contains("déjà en cours", second.Message);
         Assert.True(assistant.CancelJob(database));
         var job = await WaitAsync(assistant, database);
@@ -360,7 +360,7 @@ public sealed class DescriptionAssistantTests : IDisposable
         Assert.Equal("cancelled", job.State);
         Assert.NotNull(job.FinishedAt);
         Assert.False(assistant.CancelJob(database));
-        Assert.Null(await assistant.StartJobAsync("absente"));
+        Assert.Null(await assistant.StartJobAsync("absente", "ai"));
         Assert.Null(assistant.JobOf("jamais-lance"));
     }
 
@@ -374,7 +374,7 @@ public sealed class DescriptionAssistantTests : IDisposable
         var broken = new ScriptedAiServer { Fail = true };
         var assistant = Assistant(broken);
 
-        await assistant.StartJobAsync(database);
+        await assistant.StartJobAsync(database, "ai");
         var job = await WaitAsync(assistant, database);
 
         Assert.Equal("failed", job.State);
@@ -388,7 +388,7 @@ public sealed class DescriptionAssistantTests : IDisposable
     {
         var (database, tables) = await ImportAsync();
         var assistant = Assistant();
-        await assistant.StartJobAsync(database);
+        await assistant.StartJobAsync(database, "ai");
         await WaitAsync(assistant, database);
         Assert.Contains(await _env.Repository.GetAllAsync<DescriptionSuggestionInfo>(), s => s.TargetType == "column");
 
@@ -426,7 +426,7 @@ public sealed class DescriptionSuggestionsApiTests : IDisposable
         var database = (await (await http.PostAsync("/api/v1/import/sqlite", content)).Content.ReadFromJsonAsync<JsonElement>())
             .GetProperty("database").GetProperty("id").GetString();
 
-        var generate = await http.PostAsync($"/api/v1/DescriptionSuggestions/database/{database}/generate", null);
+        var generate = await http.PostAsync($"/api/v1/DescriptionSuggestions/database/{database}/generate?mode=ai", null);
         var detect = await http.PostAsync($"/api/v1/DescriptionSuggestions/database/{database}/detect-sensitive", null);
         var list = await http.GetFromJsonAsync<JsonElement>($"/api/v1/DescriptionSuggestions/database/{database}");
 
@@ -436,9 +436,14 @@ public sealed class DescriptionSuggestionsApiTests : IDisposable
         Assert.Equal("personnes.email", list[0].GetProperty("targetLabel").GetString());
         var id = list[0].GetProperty("id").GetString();
 
+        // Sans mode : les règles seules, terminées dès la réponse.
+        var rules = await (await http.PostAsync($"/api/v1/DescriptionSuggestions/database/{database}/generate", null)).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("done", rules.GetProperty("state").GetString());
+        Assert.Equal(2, rules.GetProperty("fromRules").GetInt32()); // id et email
+
         var accepted = await http.PostAsJsonAsync($"/api/v1/DescriptionSuggestions/database/{database}/{id}/accept", new { });
         Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync($"/api/v1/DescriptionSuggestions/database/{database}/job")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync($"/api/v1/DescriptionSuggestions/database/{database}/job")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/api/v1/DescriptionSuggestions/database/absente")).StatusCode);
         SqliteConnection.ClearAllPools();
     }

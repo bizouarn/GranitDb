@@ -2,14 +2,14 @@
 @using GranitDb.Client.Models
 @inject Client Api
 
-@* « Suggérer » : demande au modèle la description d'un seul élément sans description, la montre à relire (texte modifiable) ; rien n'est écrit avant « Accepter ». *@
+@* « Suggérer » : demande (aux règles, puis au modèle) la description d'un seul élément sans description, la montre à relire (texte modifiable) ; rien n'est écrit avant « Accepter ». *@
 @if (Enabled && string.IsNullOrWhiteSpace(Description))
 {
     @if (_suggestion == null)
     {
         <MudButton Size="Size.Small" Variant="Variant.Text" Class="suggest-button" OnClick="SuggestAsync" Disabled="_busy"
                    StartIcon="@Icons.Material.Filled.AutoAwesome"
-                   title="Propose une description avec le modèle d'IA ; vous la relisez avant de l'enregistrer">@(_busy ? "Réflexion…" : "Suggérer")</MudButton>
+                   title="Propose une description, par les règles ou le modèle d'IA ; vous la relisez avant de l'enregistrer">@(_busy ? "Réflexion…" : "Suggérer")</MudButton>
     }
     else
     {

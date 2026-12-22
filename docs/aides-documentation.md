@@ -70,12 +70,20 @@ Désactivé par défaut (`Catalog:AllowAi`). Un modèle **léger et local** reç
 
 ## Assistant de documentation (propositions à relire)
 
-Quand l'assistant d'IA est activé, la page d'une base propose « Assistant de documentation » : des **propositions** de descriptions pour tout ce qui n'en a pas, à relire avant d'être enregistrées.
+La page d'une base propose « Assistant de documentation » : des **propositions** de descriptions pour ce qui n'en a pas, à relire avant d'être enregistrées. Il fonctionne avec ou sans IA.
+
+| Mode | Ce qu'il fait | IA |
+|---|---|---|
+| Règles seules | décrit les colonnes que les règles savent traiter, immédiatement | non |
+| Hybride (défaut quand l'IA est activée) | les règles d'abord, le modèle pour le reste | oui |
+| IA seule | tout au modèle | oui |
+
+**Les règles** (colonnes uniquement), dans cet ordre : clé primaire ; texte d'une colonne de même nom et de même type déjà documentée dans la base (jamais pour un nom générique comme `nom`, `id` ou `date` ; des textes divergents sont marqués incertains) ; clé étrangère ; nom conventionnel exact (`created_at`, `updated_by`, `deleted_at`, `email`, `commentaire`…) ; en mode « règles seules », profil s'il existe (colonne toujours vide ou constante, marquée incertaine). Les propositions sont signées « règles ». Elles décrivent aussi les colonnes sensibles, puisque rien ne quitte le serveur. Après avoir accepté des descriptions, un nouveau passage peut les reprendre sur les colonnes de même nom. En hybride, refuser la proposition d'une règle laisse le modèle essayer au lot suivant.
 
 - **Documenter en lot** : une tâche d'arrière-plan parcourt la base (description de la base, de chaque table et de ses colonnes, puis des relations), avec progression, bouton « Arrêter » et reprise (un élément déjà proposé, accepté ou refusé n'est pas redemandé). Une seule documentation à la fois par base ; trois échecs de suite l'arrêtent avec la raison.
 - **Ce que reçoit le modèle** : le nom de la base, de la table, les noms, types, clés et obligations des colonnes, les relations et la description des tables voisines, quelques descriptions déjà saisies (pour imiter le style) et le genre du profil s'il existe. **Jamais de valeur de ligne, jamais une colonne marquée sensible** (ni son nom, ni les relations qui la touchent). Les colonnes partent par lots de quinze.
 - **Relecture** : chaque proposition se modifie puis s'accepte, ou se refuse (un refus n'est plus reproposé par le lot). Une proposition est marquée **incertaine** quand le nom est cryptique (`ZX_T01`, `cdcl`) ou que le modèle doute ; « Accepter les propositions sûres » ne prend jamais les incertaines. Accepter écrit la description avec l'origine dans l'historique (« alice (proposé par qwen3:4b-instruct) »). **Une description déjà saisie n'est jamais remplacée**, même si elle est arrivée entre la proposition et l'acceptation.
-- **« Suggérer »** : sous une description vide de table ou de colonne, un bouton demande une proposition pour cet élément seul.
+- **« Suggérer »** : sous une description vide, un bouton demande une proposition pour cet élément seul. Sur une colonne, les règles passent d'abord et le bouton existe aussi sans IA ; sur une table, il demande l'IA.
 - **Colonnes sensibles** : « Détecter les colonnes sensibles » propose, par le nom (e-mail, IBAN, téléphone, date de naissance, mot de passe, nom de personne, adresse, carte), les colonnes à marquer sensibles. Pas de modèle ici, cela marche même sans IA ; chaque proposition se valide.
-- API (éditeur) : `GET DescriptionSuggestions/database/{id}?status=`, `POST …/generate`, `GET …/job`, `POST …/job/cancel`, `POST …/suggest` (`targetType`, `targetId`), `POST …/detect-sensitive`, `POST …/{id}/accept` (texte retouché facultatif), `POST …/{id}/reject`, `POST …/accept-confident`.
+- API (éditeur) : `GET DescriptionSuggestions/database/{id}?status=`, `POST …/generate?mode=rules|hybrid|ai` (`hybrid` et `ai` demandent `Catalog:AllowAi`), `GET …/job`, `POST …/job/cancel`, `POST …/suggest` (`targetType`, `targetId`), `POST …/detect-sensitive`, `POST …/{id}/accept` (texte retouché facultatif), `POST …/{id}/reject`, `POST …/accept-confident`.
 - Pas encore : glossaire d'abréviations, domaines suggérés, évaluation comparée des modèles.
