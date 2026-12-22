@@ -51,7 +51,7 @@ public class ClientWorkspaceFeaturesTests : ShellTestBase
         page.Find(".er-focus").KeyDown(new KeyboardEventArgs { Key = "Escape" });
 
         Assert.Empty(page.FindAll(".er-legend"));
-        Assert.DoesNotContain("er-selected", page.Find(".er-node[data-table='orders']").ClassName);
+        Assert.DoesNotContain("wf-selected", page.Find(".er-node[data-table='orders']").Closest(".wf-node")!.ClassName);
     }
 
     [BunitFact]

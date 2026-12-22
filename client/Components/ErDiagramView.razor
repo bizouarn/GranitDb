@@ -10,18 +10,19 @@
    minimap), les relations des liens dont le tracé vient d'ErDiagram. Wpflow fait les gestes de sélection (Maj ou Ctrl + clic,
    Maj + glisser) et la page garde la liste des tables sélectionnées. *@
 <div class="er-canvas" @ref="_host">
-    <FlowView @ref="_flow" Class="er-flow" Nodes="_nodes" NodesChanged="n => _nodes = n" Edges="_edges"
-              MinZoom="MinZoom" MaxZoom="MaxZoom" FitViewOnInit="false"
+    @* Un autre dessin (ViewKey) recrée la vue, qui le cadre dès qu'elle connaît sa taille. *@
+    <FlowView @key="ViewKey" @ref="_flow" Class="er-flow" Nodes="_nodes" NodesChanged="n => _nodes = n" Edges="_edges"
+              MinZoom="MinZoom" MaxZoom="MaxZoom" FitViewOnInit="true" FitViewOptions="FitOptions"
               NodeTemplate="_nodeTemplate" EdgeTypes="_edgeTypes" EdgeTemplates="_edgeTemplates" EdgeHitWidth="0"
               NodeDragThreshold="4" AutoPanOnNodeDrag="false" OnlyRenderVisibleElements="@(_nodes.Count > VirtualizeAbove)"
               ElementsSelectable="true" DisableKeyboardA11y="true" NodesConnectable="false" EdgesReconnectable="false" DeleteKeyEnabled="false" HistoryEnabled="false"
               NodesFocusable="false" EdgesFocusable="false" AnnounceSelection="false" ZoomOnDoubleClick="false" ShowBackground="true"
               OnNodesChange="NodesChanging" OnNodeClick="NodeClickAsync" OnNodeDoubleClick="NodeDoubleClickAsync"
               OnNodeDragStart="DragStarted" OnNodeDrag="DraggingAsync" OnNodeDragStop="DragStoppedAsync"
-              OnPaneClick="PaneClickAsync" OnSelectionChange="SelectionChangedAsync" OnInit="FitIfPendingAsync">
+              OnPaneClick="PaneClickAsync" OnSelectionChange="SelectionChangedAsync">
         <FlowMiniMap NodeColor="MiniMapColor" Width="170" Height="120" Zoomable="true" />
         <FlowControls ShowInteractive="false" ZoomInLabel="Zoom avant" ZoomOutLabel="Zoom arrière"
-                      FitViewLabel="Ajuster à l'écran" FitViewOptions="FitOptions" />
+                      FitViewLabel="Ajuster à l'écran" />
     </FlowView>
 </div>
 
@@ -51,8 +52,7 @@
     private readonly Dictionary<string, RenderFragment<EdgeRenderContext>> _edgeTemplates;
     private readonly RenderFragment<FlowNode> _nodeTemplate;
 
-    private int? _viewKey;
-    private bool _fitPending;
+
     private string? _signature;
     private ErDiagram? _built;
 
@@ -126,11 +126,6 @@
 
     protected override void OnParametersSet()
     {
-        if (_viewKey != ViewKey)
-        {
-            _viewKey = ViewKey;
-            _fitPending = true;
-        }
 
         var signature = Signature();
         if (!ReferenceEquals(_built, Diagram) || signature != _signature)
@@ -139,16 +134,6 @@
             _signature = signature;
             Build();
         }
-    }
-
-    protected override async Task OnAfterRenderAsync(bool firstRender) => await FitIfPendingAsync();
-
-    /// <summary>Cadre le dessin dès que sa place à l'écran est connue.</summary>
-    private async Task FitIfPendingAsync()
-    {
-        if (!_fitPending || _flow == null || _flow.Size.Width <= 0 || _nodes.Count == 0) return;
-        _fitPending = false;
-        await _flow.FitView(FitOptions);
     }
 
     /// <summary>Ce qui, hors changement de diagramme, demande de redessiner : la sélection et les places (réorganisation en place).</summary>
@@ -249,7 +234,8 @@
         return Dependencies.Contains(id) ? " er-dependency" : "";
     }
 
-    private string StateOf(string tableId) => Selection.Contains(tableId) ? " er-selected" : StateOf(tableId, SelectedTableId);
+    /// <summary>La sélection d'une table est dessinée par Wpflow (<c>wf-selected</c>) : ici, seulement ce que dit l'impact.</summary>
+    private string StateOf(string tableId) => StateOf(tableId, null);
 
     private bool IsActive(ErEdge edge, HashSet<string> touched)
     {
