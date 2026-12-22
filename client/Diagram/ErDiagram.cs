@@ -207,6 +207,24 @@ public class ErDiagram
 
     private readonly Dictionary<string, RouteHint> _hints = new();
 
+    /// <summary>
+    ///     Ramène le dessin dans les coordonnées positives quand une table a été posée à gauche ou au-dessus de l'origine
+    ///     (les exports et le plan mémorisé les attendent ainsi) : tout est décalé d'un bloc. Renvoie le décalage appliqué.
+    /// </summary>
+    public (double X, double Y) Normalize()
+    {
+        if (Nodes.Count == 0) return default;
+        var (left, top) = (Nodes.Min(n => n.X), Nodes.Min(n => n.Y));
+        var (dx, dy) = (left < 0 ? Margin - left : 0, top < 0 ? Margin - top : 0);
+        if (dx == 0 && dy == 0) return default;
+        foreach (var node in Nodes) (node.X, node.Y) = (node.X + dx, node.Y + dy);
+        // Les points de passage des liens longs suivent leurs tables.
+        foreach (var (edgeId, hint) in _hints.ToList())
+            _hints[edgeId] = new RouteHint(hint.Points.Select(p => (p.Left + dx, p.Right + dx, p.Y + dy)).ToList(),
+                hint.FromX + dx, hint.FromY + dy, hint.ToX + dx, hint.ToY + dy);
+        return (dx, dy);
+    }
+
     /// <summary>Taille du dessin : la boîte qui contient toutes les tables, marge comprise.</summary>
     public (double Width, double Height) Size()
     {

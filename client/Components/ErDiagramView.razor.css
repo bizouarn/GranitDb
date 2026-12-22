@@ -19,6 +19,11 @@
     font-family: inherit;
 }
 
+/* La sélection est montrée par er-selected : pas de second contour de Wpflow. */
+.er-canvas ::deep .wf-node.wf-selected::after {
+    display: none;
+}
+
 .er-edge {
     fill: none;
     stroke: var(--mud-palette-text-secondary);

@@ -76,7 +76,7 @@
                     @foreach (var domain in VisibleDomains)
                     {
                         var current = domain;
-                        <div class="@($"domain-card{(_domainId == domain.Id ? " domain-selected" : "")}{(_draggedTable != null ? " domain-target" : "")}")"
+                        <div class="@($"domain-card{(_domainId == domain.Id ? " domain-selected" : "")}{(_draggedTables.Count > 0 ? " domain-target" : "")}")"
                              data-domain="@domain.Name" data-domain-id="@domain.Id" role="button" tabindex="0" style="@DomainStyle(domain)"
                              @onclick="() => SelectDomainAsync(current.Id)"
                              @onpointerup="() => DropAsync(current)" @onpointerup:stopPropagation="true"
@@ -201,7 +201,7 @@
                             <span class="er-legend-item"><b>PK</b> <Term Key="cle-primaire">clé primaire</Term> · <b>FK</b> <Term Key="cle-etrangere">clé étrangère</Term></span>
                             <span class="er-legend-item"><i class="er-swatch er-swatch-frontier"></i>Table en pointillés : d'un autre domaine, liée à celui-ci</span>
                             <span class="er-legend-item">Un trait qui part de plusieurs colonnes = une relation multi-colonnes (clé composite)</span>
-                            <span class="er-legend-item">Glisser une table la déplace ; clic = voir ce qu'elle impacte ; double-clic = ouvrir sa fiche ; Échap ou clic dans le vide = désélectionner · <a href="/help" class="help-link">En savoir plus</a></span>
+                            <span class="er-legend-item">Glisser une table la déplace ; Maj ou Ctrl + clic, ou Maj + glisser dans le vide = sélectionner plusieurs tables ; clic = voir ce qu'elle impacte ; double-clic = ouvrir sa fiche ; Échap ou clic dans le vide = désélectionner · <a href="/help" class="help-link">En savoir plus</a></span>
                         </div>
                     }
                     @if (CurrentDomain != null && HiddenInDomain > 0)
@@ -214,14 +214,23 @@
                     <div class="er-focus" tabindex="-1" @onkeydown="OnDiagramKey">
                     <ErDiagramView Diagram="_diagram" ViewKey="_viewKey" SelectedTableId="@_selectedTable" SelectedColumnId="@_selectedColumn"
                                    Dependents="_dependents" Dependencies="_dependencies"
+                                   Selection="_selection" OnSelectionChanged="SelectionChanged"
                                    OnSelectTable="SelectTableAsync" OnOpenTable="OpenTable" OnSelectColumn="SelectColumnAsync" OnClearSelection="ClearSelection"
-                                   OnNodeMoved="NodeMovedAsync" OnDragLeave="DragLeave" OnDragBack="ClearDragged" OnDroppedOutside="DroppedOutsideAsync" />
+                                   OnNodesMoved="NodesMovedAsync" OnDragLeave="DragLeave" OnDragBack="ClearDragged" OnDroppedOutside="DroppedOutsideAsync" />
                     </div>
                     <Muted Typo="Typo.caption">
                         Glissez une table pour la déplacer@(CurrentDomain == null ? "" : " (sa place est mémorisée pour ce domaine)"), le fond pour vous déplacer ; la molette zoome.
+                        Maj ou Ctrl + clic (ou Maj + glisser dans le vide) sélectionne plusieurs tables, qui se déplacent ensemble.
                         Cliquez une table ou une colonne pour voir ce qu'elle impacte, double-cliquez pour ouvrir sa fiche, cliquez dans le vide pour désélectionner.
                         1 = clé référencée, N = colonne qui référence.
                     </Muted>
+                    @if (_selection.Count > 1)
+                    {
+                        <div class="er-legend er-group" role="status">
+                            <span class="er-legend-item">@_selection.Count tables sélectionnées : glissez l'une d'elles pour les déplacer ensemble ou les ranger dans un domaine.</span>
+                            <MudButton Size="Size.Small" OnClick="ClearSelection" Class="er-legend-clear">Désélectionner</MudButton>
+                        </div>
+                    }
                     @if (_selectedTable != null)
                     {
                         <div class="er-legend" role="note" aria-label="Légende de la sélection">
@@ -328,7 +337,7 @@
     private bool _loading = true;
     private readonly PageMessage _message = new();
 
-    private string? _draggedTable;
+    private IReadOnlyList<string> _draggedTables = [];
     private string _newDomain = "";
     private string? _renaming;
     private string _renameText = "";
@@ -344,11 +353,14 @@
 
     private void OnDiagramKey(KeyboardEventArgs e)
     {
-        if (e.Key == "Escape" && _selectedTable != null) ClearSelection();
+        if (e.Key == "Escape" && (_selectedTable != null || _selection.Count > 0)) ClearSelection();
     }
 
     private string? _selectedTable;
     private string? _selectedColumn;
+
+    /// <summary>Les tables sélectionnées dans le dessin ; l'impact n'est montré que pour une seule.</summary>
+    private HashSet<string> _selection = [];
     private ImpactResult? _impact;
     private IReadOnlySet<string> _dependents = new HashSet<string>();
     private IReadOnlySet<string> _dependencies = new HashSet<string>();
@@ -702,53 +714,62 @@
 
     private void StartDrag(string tableId)
     {
-        _draggedTable = tableId;
+        _draggedTables = [tableId];
     }
 
     private void ClearDragged()
     {
-        _draggedTable = null;
+        _draggedTables = [];
     }
 
-    /// <summary>La table accrochée dans le diagramme sort du dessin : elle peut maintenant être déposée sur un domaine.</summary>
-    private void DragLeave(ErNode node)
+    /// <summary>Les tables accrochées dans le diagramme sortent du dessin : elles peuvent être déposées sur un domaine.</summary>
+    private void DragLeave(IReadOnlyList<ErNode> nodes)
     {
-        _draggedTable = node.Id;
+        _draggedTables = nodes.Select(n => n.Id).ToList();
     }
 
-    /// <summary>Une table du diagramme est lâchée hors du dessin : sur un domaine, elle y est rangée.</summary>
-    private async Task DroppedOutsideAsync((ErNode Node, string? DomainId) drop)
+    /// <summary>Des tables du diagramme sont lâchées hors du dessin : sur un domaine, elles y sont rangées.</summary>
+    private async Task DroppedOutsideAsync((IReadOnlyList<ErNode> Nodes, string? DomainId) drop)
     {
         var target = _domains.FirstOrDefault(d => d.Id == drop.DomainId);
-        _draggedTable = target == null ? null : drop.Node.Id;
+        _draggedTables = target == null ? [] : drop.Nodes.Select(n => n.Id).ToList();
         if (target != null) await DropAsync(target);
     }
 
     /// <summary>
-    ///     Dépose la table accrochée sur un domaine : elle y est rangée et, si on regardait un autre domaine dont elle
-    ///     faisait partie, elle en est retirée (un déplacement).
+    ///     Dépose les tables accrochées sur un domaine : elles y sont rangées et, si on regardait un autre domaine dont elles
+    ///     faisaient partie, elles en sont retirées (un déplacement).
     /// </summary>
     private async Task DropAsync(DomainView target)
     {
-        var tableId = _draggedTable;
-        _draggedTable = null;
-        if (tableId == null) return;
+        var tables = _draggedTables;
+        _draggedTables = [];
+        if (tables.Count == 0) return;
         var current = CurrentDomain;
-        var moveFrom = current != null && current.Id != target.Id && current.Tables.Any(t => t.TableId == tableId) ? current.Id : null;
-        var name = _tables.FirstOrDefault(t => t.Id == tableId)?.Name ?? tableId;
+        // Pour chaque table : le domaine qu'elle quitte, s'il y en a un.
+        var moves = tables.Select(id => (Table: id,
+            From: current != null && current.Id != target.Id && current.Tables.Any(t => t.TableId == id) ? current.Id : null)).ToList();
+        var what = tables.Count == 1
+            ? _tables.FirstOrDefault(t => t.Id == tables[0])?.Name ?? tables[0]
+            : $"{tables.Count} tables";
+        var moved = moves.Any(m => m.From != null);
+        var verb = (moved ? "déplacée" : "ajoutée") + (tables.Count > 1 ? "s" : "");
         await ApiErrors.TryAsync(async () =>
         {
-            await Api.AddTableToDomainAsync(target.Id, tableId, moveFrom);
+            foreach (var (table, from) in moves)
+                await Api.AddTableToDomainAsync(target.Id, table, from);
             await ReloadDomainsAsync();
             Rebuild();
             Workspace.NotifyCatalogChanged(Id, this);
-            Notifier.Show(moveFrom == null
-                ? $"{name} ajoutée au domaine {target.Name}."
-                : $"{name} déplacée vers le domaine {target.Name}.", Severity.Success, async () =>
+            Notifier.Show($"{what} {verb} {(moved ? "vers le" : "au")} domaine {target.Name}.", Severity.Success, async () =>
             {
-                // Annuler : la table quitte le domaine cible et retrouve l'ancien (à sa place mémorisée) s'il y en avait un.
-                await Api.RemoveTableFromDomainAsync(target.Id, tableId);
-                if (moveFrom != null) await Api.AddTableToDomainAsync(moveFrom, tableId);
+                // Annuler : les tables quittent le domaine cible et retrouvent l'ancien (à leur place mémorisée) s'il y en avait un.
+                foreach (var (table, from) in moves)
+                {
+                    await Api.RemoveTableFromDomainAsync(target.Id, table);
+                    if (from != null) await Api.AddTableToDomainAsync(from, table);
+                }
+
                 await ReloadDomainsAsync();
                 Rebuild();
                 Workspace.NotifyCatalogChanged(Id, this);
@@ -757,19 +778,8 @@
         }, ShowError);
     }
 
-    /// <summary>Une table du domaine a été déplacée : sa place est mémorisée pour ce domaine.</summary>
-    private async Task NodeMovedAsync(ErNode node)
-    {
-        var domain = CurrentDomain;
-        if (domain == null || node.IsFrontier) return;
-        await ApiErrors.TryAsync(async () =>
-        {
-            await Api.SaveLayoutAsync(domain.Id, [(node.Id, node.X, node.Y)]);
-            var index = domain.Tables.FindIndex(t => t.TableId == node.Id);
-            if (index >= 0) { domain.Tables[index].X = node.X; domain.Tables[index].Y = node.Y; }
-        }, ShowError);
-    }
-
+    /// <summary>Des tables du domaine ont été déplacées : leurs places sont mémorisées pour ce domaine.</summary>
+    private Task NodesMovedAsync(IReadOnlyList<ErNode> nodes) => SavePositionsAsync(nodes);
     // --- Tables affichées ---
 
     private async Task ToggleAsync(string tableId, bool on)
@@ -779,7 +789,7 @@
         {
             if (on) _visible.Add(tableId);
             else _visible.Remove(tableId);
-            if (!on && _selectedTable == tableId) ClearSelection();
+            if (!on && _selection.Contains(tableId)) ClearSelection();
             Rebuild();
             return;
         }
@@ -790,7 +800,7 @@
             else await Api.RemoveTableFromDomainAsync(domain.Id, tableId);
             await ReloadDomainsAsync();
             Workspace.NotifyCatalogChanged(Id, this);
-            if (!on && _selectedTable == tableId) ClearSelection();
+            if (!on && _selection.Contains(tableId)) ClearSelection();
             Rebuild();
         }, ShowError);
     }
@@ -822,15 +832,15 @@
     private async Task RelayoutAsync()
     {
         _diagram.AutoLayout();
-        await SaveAllPositionsAsync();
+        await SavePositionsAsync(_diagram.Nodes);
     }
 
-    /// <summary>Mémorise pour le domaine courant la place de toutes ses tables (les tables « frontière » ne sont pas enregistrées).</summary>
-    private async Task SaveAllPositionsAsync()
+    /// <summary>Mémorise pour le domaine courant la place de ces tables (les tables « frontière » ne sont pas enregistrées).</summary>
+    private async Task SavePositionsAsync(IEnumerable<ErNode> moved)
     {
         var domain = CurrentDomain;
         if (domain == null) return;
-        var nodes = _diagram.Nodes.Where(n => !n.IsFrontier).ToList();
+        var nodes = moved.Where(n => !n.IsFrontier).ToList();
         if (nodes.Count == 0) return;
         await ApiErrors.TryAsync(async () =>
         {
@@ -842,10 +852,22 @@
             }
         }, ShowError);
     }
-
     // --- Sélection et impact ---
 
     private void ClearSelection()
+    {
+        _selection = [];
+        ClearImpact();
+    }
+
+    private void SelectionChanged(IReadOnlyList<string> tables)
+    {
+        _selection = [..tables];
+        // L'impact ne concerne qu'une table : il disparaît avec un groupe. Avec une seule, c'est le clic qui suit qui le change.
+        if (tables.Count != 1) ClearImpact();
+    }
+
+    private void ClearImpact()
     {
         _selectedTable = _selectedColumn = null;
         _impact = null;
@@ -876,6 +898,7 @@
 
     private async Task SelectTableAsync(string tableId)
     {
+        _selection = [tableId];
         _selectedTable = tableId;
         _selectedColumn = null;
         await ShowImpactAsync("table", tableId);
@@ -883,6 +906,7 @@
 
     private async Task SelectColumnAsync((string TableId, string ColumnId) selection)
     {
+        _selection = [selection.TableId];
         _selectedTable = selection.TableId;
         _selectedColumn = selection.ColumnId;
         await ShowImpactAsync("column", selection.ColumnId);

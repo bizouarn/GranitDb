@@ -7,17 +7,18 @@
 @inject IJSRuntime JS
 
 @* Affichage interactif d'un diagramme, au-dessus de Wpflow.Blazor : les tables sont des nœuds (glisser, zoom, déplacement de la vue,
-   minimap), les relations des liens dont le tracé vient d'ErDiagram. La sélection reste celle de la page (Wpflow ne sélectionne rien). *@
+   minimap), les relations des liens dont le tracé vient d'ErDiagram. Wpflow fait les gestes de sélection (Maj ou Ctrl + clic,
+   Maj + glisser) et la page garde la liste des tables sélectionnées. *@
 <div class="er-canvas" @ref="_host">
     <FlowView @ref="_flow" Class="er-flow" Nodes="_nodes" NodesChanged="n => _nodes = n" Edges="_edges"
               MinZoom="MinZoom" MaxZoom="MaxZoom" FitViewOnInit="false"
               NodeTemplate="_nodeTemplate" EdgeTypes="_edgeTypes" EdgeTemplates="_edgeTemplates" EdgeHitWidth="0"
-              NodeExtent="Bounds" NodeDragThreshold="4" AutoPanOnNodeDrag="false" OnlyRenderVisibleElements="@(_nodes.Count > VirtualizeAbove)"
-              ElementsSelectable="false" NodesConnectable="false" EdgesReconnectable="false" DeleteKeyEnabled="false" HistoryEnabled="false"
+              NodeDragThreshold="4" AutoPanOnNodeDrag="false" OnlyRenderVisibleElements="@(_nodes.Count > VirtualizeAbove)"
+              ElementsSelectable="true" DisableKeyboardA11y="true" NodesConnectable="false" EdgesReconnectable="false" DeleteKeyEnabled="false" HistoryEnabled="false"
               NodesFocusable="false" EdgesFocusable="false" AnnounceSelection="false" ZoomOnDoubleClick="false" ShowBackground="true"
               OnNodesChange="NodesChanging" OnNodeClick="NodeClickAsync" OnNodeDoubleClick="NodeDoubleClickAsync"
               OnNodeDragStart="DragStarted" OnNodeDrag="DraggingAsync" OnNodeDragStop="DragStoppedAsync"
-              OnPaneClick="_ => OnClearSelection.InvokeAsync()" OnInit="FitIfPendingAsync">
+              OnPaneClick="PaneClickAsync" OnSelectionChange="SelectionChangedAsync" OnInit="FitIfPendingAsync">
         <FlowMiniMap NodeColor="MiniMapColor" Width="170" Height="120" Zoomable="true" />
         <FlowControls ShowInteractive="false" ZoomInLabel="Zoom avant" ZoomOutLabel="Zoom arrière"
                       FitViewLabel="Ajuster à l'écran" FitViewOptions="FitOptions" />
@@ -32,7 +33,6 @@
     /// <summary>Au-delà, seules les tables proches de la vue sont dessinées.</summary>
     private const int VirtualizeAbove = 200;
 
-    private static readonly Wpflow.Core.Rect Bounds = new(0, 0, 10_000_000, 10_000_000);
 
     /// <summary>Le dessin entier, sans jamais l'agrandir au-delà de sa taille réelle.</summary>
     private static readonly FitViewOptions FitOptions = new(0.05, MinZoom, 1);
@@ -56,8 +56,11 @@
     private string? _signature;
     private ErDiagram? _built;
 
-    private (string Id, double X, double Y)? _dragStart;
+    private List<(string Id, double X, double Y)> _dragStart = [];
     private bool _outside;
+
+    /// <summary>La sélection d'avant l'appui en cours, tant qu'on ne sait pas si c'est un clic ou un glisser.</summary>
+    private List<string>? _replaced;
 
     public ErDiagramView()
     {
@@ -83,28 +86,33 @@
 
     [Parameter] public string? SelectedColumnId { get; set; }
 
+    /// <summary>Les tables sélectionnées (une, ou plusieurs : elles se déplacent ensemble).</summary>
+    [Parameter] public IReadOnlySet<string> Selection { get; set; } = new HashSet<string>();
+
+    [Parameter] public EventCallback<IReadOnlyList<string>> OnSelectionChanged { get; set; }
+
     /// <summary>Identifiants (tables et colonnes) qui dépendent de la sélection.</summary>
     [Parameter] public IReadOnlySet<string> Dependents { get; set; } = new HashSet<string>();
 
     /// <summary>Identifiants (tables et colonnes) dont dépend la sélection.</summary>
     [Parameter] public IReadOnlySet<string> Dependencies { get; set; } = new HashSet<string>();
 
-    /// <summary>Une table vient d'être déplacée (relâchée dans le dessin) : la place peut être mémorisée.</summary>
-    [Parameter] public EventCallback<ErNode> OnNodeMoved { get; set; }
+    /// <summary>Des tables viennent d'être déplacées (relâchées dans le dessin) : leurs places peuvent être mémorisées.</summary>
+    [Parameter] public EventCallback<IReadOnlyList<ErNode>> OnNodesMoved { get; set; }
 
     /// <summary>
-    ///     Le pointeur sort du dessin avec une table accrochée (ex : vers un domaine à côté) : le parent peut en faire
+    ///     Le pointeur sort du dessin avec des tables accrochées (ex : vers un domaine à côté) : le parent peut en faire
     ///     la cible d'un dépôt.
     /// </summary>
-    [Parameter] public EventCallback<ErNode> OnDragLeave { get; set; }
+    [Parameter] public EventCallback<IReadOnlyList<ErNode>> OnDragLeave { get; set; }
 
     /// <summary>La table, sortie du dessin, y est revenue : plus de dépôt en vue.</summary>
     [Parameter] public EventCallback OnDragBack { get; set; }
 
     /// <summary>
-    ///     La table est relâchée hors du dessin, sur le domaine donné (null : ailleurs). Elle reprend sa place dans le dessin.
+    ///     Les tables sont relâchées hors du dessin, sur le domaine donné (null : ailleurs). Elles reprennent leur place dans le dessin.
     /// </summary>
-    [Parameter] public EventCallback<(ErNode Node, string? DomainId)> OnDroppedOutside { get; set; }
+    [Parameter] public EventCallback<(IReadOnlyList<ErNode> Nodes, string? DomainId)> OnDroppedOutside { get; set; }
 
     /// <summary>Clic dans le vide du dessin (hors de toute table) : la sélection peut être levée.</summary>
     [Parameter] public EventCallback OnClearSelection { get; set; }
@@ -148,7 +156,8 @@
     {
         var text = new System.Text.StringBuilder();
         text.Append(SelectedTableId).Append('|').Append(SelectedColumnId).Append('|')
-            .AppendJoin(',', Dependents).Append('|').AppendJoin(',', Dependencies).Append('|');
+            .AppendJoin(',', Dependents).Append('|').AppendJoin(',', Dependencies).Append('|')
+            .AppendJoin(',', Selection).Append('|');
         foreach (var node in Diagram.Nodes) text.Append(CultureInfo.InvariantCulture, $"{node.X};{node.Y};");
         return text.ToString();
     }
@@ -159,7 +168,8 @@
         _nodes = Diagram.Nodes.Select(node => new FlowNode(node.Id, new XYPosition(node.X, node.Y), "table",
             new TableView(node, StateOf(node.Id) + (node.IsFrontier ? " er-frontier" : ""),
                 node.Rows.Select(r => StateOf(r.ColumnId, SelectedColumnId) + (siblings.Contains(r.ColumnId) ? " er-sibling" : "")).ToList()),
-            node.Width, node.Height, FixedWidth: node.Width, FixedHeight: node.Height)).ToList();
+            node.Width, node.Height, FixedWidth: node.Width, FixedHeight: node.Height,
+            Selected: Selection.Contains(node.Id))).ToList();
 
         var touched = Dependents.Union(Dependencies).ToHashSet();
         _edges = Diagram.Edges.Select(edge => new FlowEdge(edge.RelationId, edge.ReferencingTableId, edge.ReferencedTableId,
@@ -239,7 +249,7 @@
         return Dependencies.Contains(id) ? " er-dependency" : "";
     }
 
-    private string StateOf(string tableId) => StateOf(tableId, SelectedTableId);
+    private string StateOf(string tableId) => Selection.Contains(tableId) ? " er-selected" : StateOf(tableId, SelectedTableId);
 
     private bool IsActive(ErEdge edge, HashSet<string> touched)
     {
@@ -267,17 +277,45 @@
     /// <summary>La colonne visée par un geste sur un nœud (null : l'en-tête de la table).</summary>
     private static string? ColumnOf(NodeEventArgs e) => e.TargetData.GetValueOrDefault("column-id");
 
-    private Task NodeClickAsync(NodeEventArgs e) => ColumnOf(e) is { } column
-        ? OnSelectColumn.InvokeAsync((e.Node.Id, column))
-        : OnSelectTable.InvokeAsync(e.Node.Id);
+    private Task NodeClickAsync(NodeEventArgs e)
+    {
+        _replaced = null;
+        // La sélection est déjà faite par Wpflow. Le relâchement ne dit pas si Ctrl était enfoncé : on lit le résultat.
+        var selected = _flow!.SelectedNodes;
+        if (selected.Count != 1) return Task.CompletedTask; // un groupe, ou la table vient d'être retirée de la sélection
+        // Une autre table que celle cliquée : elle reste seule après le retrait, son impact revient.
+        if (selected[0].Id != e.Node.Id) return OnSelectTable.InvokeAsync(selected[0].Id);
+        return ColumnOf(e) is { } column
+            ? OnSelectColumn.InvokeAsync((e.Node.Id, column))
+            : OnSelectTable.InvokeAsync(e.Node.Id);
+    }
 
     private Task NodeDoubleClickAsync(NodeEventArgs e) => OnOpenTable.InvokeAsync((e.Node.Id, ColumnOf(e)));
 
-    private void DragStarted(NodeDragEventArgs e)
+    /// <summary>Un clic dans le vide lève la sélection, sauf avec Maj (on est en train de la composer au rectangle).</summary>
+    private Task PaneClickAsync(PaneEventArgs e) => e.Pointer.Shift ? Task.CompletedTask : OnClearSelection.InvokeAsync();
+    private Task SelectionChangedAsync(SelectionChangeArgs e)
     {
+        var tables = e.Nodes.Select(n => n.Id).ToList();
+        if (Selection.SetEquals(tables)) return Task.CompletedTask;
+        _replaced = Selection.ToList();
+        return OnSelectionChanged.InvokeAsync(tables);
+    }
+
+    /// <summary>Les tables du modèle que Wpflow déplace (celle saisie, ou toute la sélection).</summary>
+    private List<ErNode> Dragged(NodeDragEventArgs e) =>
+        e.Nodes.Select(n => Diagram.Node(n.Id)).OfType<ErNode>().ToList();
+
+    private async Task DragStarted(NodeDragEventArgs e)
+    {
+        // Wpflow sélectionne à l'appui : glisser une table hors de la sélection ne doit que la déplacer.
+        var replaced = _replaced;
+        _replaced = null;
+        if (e.Nodes.Count == 1 && replaced != null && !replaced.Contains(e.Node.Id))
+            await OnSelectionChanged.InvokeAsync(replaced);
         _outside = false;
-        // Le modèle n'a pas encore bougé : c'est la place à rendre si la table est déposée hors du dessin.
-        _dragStart = Diagram.Node(e.Node.Id) is { } node ? (node.Id, node.X, node.Y) : null;
+        // Le modèle n'a pas encore bougé : ce sont les places à rendre si les tables sont déposées hors du dessin.
+        _dragStart = Dragged(e).Select(n => (n.Id, n.X, n.Y)).ToList();
     }
 
     private bool IsOutside(XYPosition screen)
@@ -289,22 +327,34 @@
     private async Task DraggingAsync(NodeDragEventArgs e)
     {
         var outside = IsOutside(e.Pointer.Screen);
-        if (outside == _outside || Diagram.Node(e.Node.Id) is not { } node) return;
+        if (outside == _outside) return;
         _outside = outside;
-        if (outside) await OnDragLeave.InvokeAsync(node);
+        if (outside) await OnDragLeave.InvokeAsync(Dragged(e));
         else await OnDragBack.InvokeAsync();
     }
 
     private async Task DragStoppedAsync(NodeDragEventArgs e)
     {
         var start = _dragStart;
-        _dragStart = null;
+        _dragStart = [];
         _outside = false;
-        if (Diagram.Node(e.Node.Id) is not { } node) return;
+        var nodes = Dragged(e);
+        if (nodes.Count == 0) return;
         if (!IsOutside(e.Pointer.Screen))
         {
-            _signature = Signature(); // Wpflow a déjà la nouvelle place : rien à reconstruire.
-            await OnNodeMoved.InvokeAsync(node);
+            // Une table posée à gauche ou au-dessus de l'origine : tout le dessin est recalé, et la vue avec lui
+            // pour que rien ne bouge à l'écran. Toutes les places changent alors.
+            var (dx, dy) = Diagram.Normalize();
+            if (dx != 0 || dy != 0)
+            {
+                var view = _flow!.Viewport;
+                await _flow.SetViewport(view with { X = view.X - dx * view.Zoom, Y = view.Y - dy * view.Zoom });
+                Build();
+                nodes = Diagram.Nodes.ToList();
+            }
+
+            _signature = Signature(); // Wpflow a déjà les nouvelles places (ou elles viennent d'être reconstruites).
+            await OnNodesMoved.InvokeAsync(nodes);
             return;
         }
 
@@ -318,13 +368,12 @@
             // Sans réponse du navigateur, le dépôt est abandonné.
         }
 
-        if (start is { } place && place.Id == node.Id)
-        {
-            (node.X, node.Y) = (place.X, place.Y);
-            _signature = Signature();
-            Build();
-        }
+        foreach (var place in start)
+            if (Diagram.Node(place.Id) is { } node)
+                (node.X, node.Y) = (place.X, place.Y);
+        _signature = Signature();
+        Build();
 
-        await OnDroppedOutside.InvokeAsync((node, domainId));
+        await OnDroppedOutside.InvokeAsync((nodes, domainId));
     }
 }

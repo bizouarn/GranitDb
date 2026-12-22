@@ -15,10 +15,19 @@ internal static class DiagramGestures
 {
     private static FlowView Flow(IRenderedComponent<Diagram> page) => page.FindComponent<FlowView>().Instance;
 
-    public static void Press(IRenderedComponent<Diagram> page, string selector, double x = 10, double y = 10)
+    public static void Press(IRenderedComponent<Diagram> page, string selector, double x = 10, double y = 10, bool shift = false,
+        bool ctrl = false)
     {
         SendPressData(page, selector);
-        page.Find(selector).PointerDown(new PointerEventArgs { ClientX = x, ClientY = y });
+        page.Find(selector).PointerDown(new PointerEventArgs { ClientX = x, ClientY = y, ShiftKey = shift, CtrlKey = ctrl });
+    }
+
+    /// <summary>Clic avec Maj (ou Ctrl) sur une table : elle entre dans la sélection, ou en sort.</summary>
+    public static void ModifiedClickTable(IRenderedComponent<Diagram> page, string table, bool shift = true, bool ctrl = false)
+    {
+        Press(page, Table(table), shift: shift, ctrl: ctrl);
+        var flow = Flow(page);
+        page.InvokeAsync(() => flow.OnPointerUp(10, 10, shift, false)).GetAwaiter().GetResult(); // le pont ne transmet que Maj
     }
 
     /// <summary>
