@@ -215,7 +215,7 @@
                     <ErDiagramView Diagram="_diagram" ViewKey="_viewKey" SelectedTableId="@_selectedTable" SelectedColumnId="@_selectedColumn"
                                    Dependents="_dependents" Dependencies="_dependencies"
                                    Selection="_selection" OnSelectionChanged="SelectionChanged"
-                                   OnSelectTable="SelectTableAsync" OnOpenTable="OpenTable" OnSelectColumn="SelectColumnAsync" OnClearSelection="ClearSelection"
+                                   OnSelectTable="SelectTableAsync" OnOpenTable="OpenTable" OnSelectColumn="SelectColumnAsync"
                                    OnNodesMoved="NodesMovedAsync" OnDragLeave="DragLeave" OnDragBack="ClearDragged" OnDroppedOutside="DroppedOutsideAsync" />
                     </div>
                     <Muted Typo="Typo.caption">
@@ -860,13 +860,13 @@
         ClearImpact();
     }
 
-    private void SelectionChanged(IReadOnlyList<string> tables)
+    /// <summary>L'impact suit la sélection : celui de la table quand il n'y en a qu'une.</summary>
+    private async Task SelectionChanged(IReadOnlyList<string> tables)
     {
         _selection = [..tables];
-        // L'impact ne concerne qu'une table : il disparaît avec un groupe. Avec une seule, c'est le clic qui suit qui le change.
         if (tables.Count != 1) ClearImpact();
+        else if (tables[0] != _selectedTable) await SelectTableAsync(tables[0]);
     }
-
     private void ClearImpact()
     {
         _selectedTable = _selectedColumn = null;
