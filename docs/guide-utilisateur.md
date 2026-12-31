@@ -111,7 +111,7 @@ Bouton **Exporter** sur la page d'une base :
 
 ## 9. Importer une documentation existante
 
-Via l'API (`POST /api/v1/import/documentation/{databaseId}`) vous pouvez remplir les descriptions **vides**, les domaines (avec leur disposition) et les relations manuelles à partir d'une documentation externe (rapprochement par nom ; rien d'existant n'est écrasé). Un convertisseur pour un export Dataedo est fourni dans `work-doc/herakles-tools/`.
+Via l'API (`POST /api/v1/import/documentation/{databaseId}`) vous pouvez remplir les descriptions **vides**, les domaines (avec leur disposition) et les relations manuelles à partir d'une documentation externe (rapprochement par nom ; rien d'existant n'est écrasé). Un convertisseur pour un export Dataedo est fourni dans `work-doc/dataedo-tools/`.
 
 ## 10. Administration
 
